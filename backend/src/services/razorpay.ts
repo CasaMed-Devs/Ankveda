@@ -110,6 +110,40 @@ export const subscriptionIdForInvoice = async (invoiceId: string) =>
  */
 export const cancelRazorpaySubscription = (id: string, atCycleEnd: boolean) => getClient().subscriptions.cancel(id, atCycleEnd);
 
+// ── One-time report purchases (Orders API) ─────────────────────────────────────
+
+/** A Razorpay order for one report. payment_capture: captured automatically once the customer pays. */
+export const createRazorpayOrder = async (args: { amountInPaise: number; receipt: string; notes: Record<string, string> }) => {
+  const order = await getClient().orders.create({
+    amount: args.amountInPaise,
+    currency: 'INR',
+    receipt: args.receipt.slice(0, 40),
+    payment_capture: true,
+    notes: args.notes,
+  } as Parameters<Razorpay['orders']['create']>[0]);
+  return { id: order.id, amountInPaise: Number(order.amount) };
+};
+
+/** Every payment attempt made on an order (newest first) — used when the app could not pass the payment id. */
+export const fetchOrderPayments = async (orderId: string) => {
+  const page = await getClient().orders.fetchPayments(orderId);
+  return ((page as { items?: unknown[] }).items ?? []) as Awaited<ReturnType<typeof fetchRazorpayPayment>>[];
+};
+
+/** Captures an authorised payment (accounts without automatic capture). */
+export const captureRazorpayPayment = (paymentId: string, amountInPaise: number) =>
+  getClient().payments.capture(paymentId, amountInPaise, 'INR');
+
+/** Full refund (a duplicate payment for a report that was already bought). */
+export const refundRazorpayPayment = (paymentId: string, notes: Record<string, string>) =>
+  getClient().payments.refund(paymentId, { notes } as Parameters<Razorpay['payments']['refund']>[1]);
+
+export const verifyOrderSignature = (paymentId: string, orderId: string, signature: string) => {
+  const keys = config.razorpay;
+  if (!keys) return false;
+  return validatePaymentVerification({ order_id: orderId, payment_id: paymentId }, signature, keys.keySecret);
+};
+
 export const verifyCheckoutSignature = (paymentId: string, subscriptionId: string, signature: string) => {
   const keys = config.razorpay;
   if (!keys) return false;

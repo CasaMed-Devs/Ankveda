@@ -12,13 +12,13 @@ import { useInvoices } from '@/lib/queries';
 import type { Invoice } from '@/lib/types';
 import { colors } from '@/theme/tokens';
 
-/** Profile → Invoices: one GST tax invoice per trial / subscription payment, newest first. */
+/** Profile → Invoices: one GST tax invoice per trial / subscription / report payment, newest first. */
 export default function Invoices() {
   const invoices = useInvoices();
 
   return (
     <Screen headerAction={{ label: 'Profile', onPress: () => router.back() }}>
-      <Heading eyebrow="Invoices" title={'Your payments,\non record.'} subtitle="A tax invoice for every trial and subscription payment." />
+      <Heading eyebrow="Invoices" title={'Your payments,\non record.'} subtitle="A tax invoice for every plan and report payment." />
 
       <View style={styles.list}>
         {invoices.isLoading ? (
@@ -33,7 +33,7 @@ export default function Invoices() {
         ) : !invoices.data?.length ? (
           <Card style={styles.empty}>
             <AppText variant="subtitle">No invoices yet</AppText>
-            <AppText variant="small">Invoices for your trial and subscription payments will appear here.</AppText>
+            <AppText variant="small">Invoices for your plan and report payments will appear here.</AppText>
           </Card>
         ) : (
           invoices.data.map((invoice) => <InvoiceRow key={invoice.id} invoice={invoice} />)

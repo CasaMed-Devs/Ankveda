@@ -14,9 +14,18 @@ import { usersRepo } from '../../db/repositories/users';
 import { DAY_MS } from '../../db/schema';
 import { HttpError } from '../../lib/http';
 import { logger } from '../../lib/logger';
-import { SCHEMA_VERSION, type AdminActor, type AdminExpireMode, type StoredEntitlement, type SubscriptionDoc, type SubscriptionStatus } from '../../types';
+import {
+  SCHEMA_VERSION,
+  type AdminActor,
+  type AdminExpireMode,
+  type ReportType,
+  type StoredEntitlement,
+  type SubscriptionDoc,
+  type SubscriptionStatus,
+} from '../../types';
 import { capPeriodEnd, subscriptionStateFromRazorpay } from '../billingRules';
 import { computeEntitlement } from '../entitlement';
+import { PAID_REPORT_TYPES } from '../reportAccess';
 import { cancelRazorpaySubscription, fetchRazorpaySubscription, razorpayConfigured } from '../razorpay';
 import { audit } from './audit';
 
@@ -31,6 +40,11 @@ export type GrantInput = {
   /** Explicit expiry; wins over durationDays. */
   endAt?: number;
   notes?: string | null;
+  /**
+   * Paid report types to unlock for the length of the grant (normally a one-time purchase each). The user's
+   * existing locked reports of these types open straight away; new ones are written without paying.
+   */
+  unlockedReportTypes?: ReportType[];
 };
 
 export const grantSubscription = async (userId: string, input: GrantInput, actor: AdminActor) => {
@@ -46,6 +60,8 @@ export const grantSubscription = async (userId: string, input: GrantInput, actor
 
   const plan = await plansRepo.get(input.planId);
   if (!plan) throw new HttpError(404, 'Plan not found.', 'not_found');
+  // Only paid types, each once, in the app's order.
+  const unlockedReportTypes = PAID_REPORT_TYPES.filter((t) => input.unlockedReportTypes?.includes(t));
 
   const subRef = refs.subscriptions().doc(`grant_${refs.subscriptions().doc().id}`);
   const userRef = refs.user(userId);
@@ -86,7 +102,7 @@ export const grantSubscription = async (userId: string, input: GrantInput, actor
       endedAt: null,
       lastEvent: { name: 'admin.grant', receivedAt: now },
       source: 'admin_grant',
-      grant: { grantedBy: actor, notes: input.notes?.trim() || null, grantedAt: now },
+      grant: { grantedBy: actor, notes: input.notes?.trim() || null, grantedAt: now, unlockedReportTypes },
       accessRevokedAt: null,
       adminAction: null,
       createdAt: now,
@@ -129,6 +145,7 @@ export const grantSubscription = async (userId: string, input: GrantInput, actor
       currentPeriodEnd: endAt,
       cancelAtPeriodEnd: false,
       source: 'admin_grant',
+      unlockedReportTypes,
     };
     tx.set(userRef, { ...usersRepo.entitlementWrite(entitlement), ...usersRepo.subscriptionLinkWrite(subRef.id) }, { merge: true });
     audit.inTx(
@@ -145,6 +162,7 @@ export const grantSubscription = async (userId: string, input: GrantInput, actor
           endAt,
           durationDays: Math.round((endAt - startAt) / DAY_MS),
           notes: doc.grant?.notes ?? null,
+          unlockedReportTypes,
           supersededGrant: previousGrant ? current?.subscriptionId : null,
         },
       },

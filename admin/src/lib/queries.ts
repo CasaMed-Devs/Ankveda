@@ -1,6 +1,7 @@
 import { keepPreviousData, QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import type { PaidReportType } from '@/lib/reports';
 import { api, ApiError, apiEnv } from './api';
 import type {
   Activity,
@@ -162,7 +163,15 @@ const invalidateBilling = (qc: QueryClient, userId?: string) => {
   qc.removeQueries({ queryKey: k('overview') });
 };
 
-export type GrantBody = { planId: string; startDate?: string; durationDays?: number; expiryDate?: string; notes?: string };
+export type GrantBody = {
+  planId: string;
+  startDate?: string;
+  durationDays?: number;
+  expiryDate?: string;
+  notes?: string;
+  /** Paid report types unlocked for the length of the grant. */
+  unlockedReportTypes?: PaidReportType[];
+};
 
 export const useGrant = (userId: string) => {
   const qc = useQueryClient();
@@ -219,10 +228,29 @@ export const useSavePricing = () => {
   return useMutation({
     mutationFn: (body: PricingBody) => api<Pricing & { planId: string }>('PUT', '/admin/pricing', { body }),
     onSuccess: (data) => {
-      qc.setQueryData(k('pricing'), { plan: data.plan, history: data.history, razorpayConfigured: data.razorpayConfigured });
+      qc.setQueryData(k('pricing'), {
+        plan: data.plan,
+        history: data.history,
+        razorpayConfigured: data.razorpayConfigured,
+        reportPricing: data.reportPricing,
+      } satisfies Pricing);
       void qc.invalidateQueries({ queryKey: k('plans') });
       void qc.invalidateQueries({ queryKey: k('audit') });
       qc.removeQueries({ queryKey: k('overview') });
+    },
+  });
+};
+
+export type ReportPricingBody = { expectedUpdatedAt: number; priceInPaise: number; enabled: boolean };
+
+/** One-time report price (Paywall & Pricing). Applies to new checkouts only. */
+export const useSaveReportPricing = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ReportPricingBody) => api<Pricing>('PUT', '/admin/pricing/report', { body }),
+    onSuccess: (data) => {
+      qc.setQueryData(k('pricing'), data);
+      void qc.invalidateQueries({ queryKey: k('audit') });
     },
   });
 };

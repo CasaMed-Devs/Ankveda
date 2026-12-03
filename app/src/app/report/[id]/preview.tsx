@@ -1,5 +1,5 @@
 import { BlurTargetView, BlurView } from 'expo-blur';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useRef, type ComponentRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -12,24 +12,50 @@ import { LockBadge } from '@/components/LockedPanel';
 import { Screen } from '@/components/Screen';
 import { usePremiumCheckout } from '@/hooks/usePremiumCheckout';
 import { goHome, goReports } from '@/lib/navigation';
-import { useFeaturedPlan, useReport } from '@/lib/queries';
-import { getReportType, PREVIEW_SECTIONS } from '@/lib/report-types';
+import { useFeaturedPlan, useIncludedType, useMe, useReport, useReportPricing } from '@/lib/queries';
+import { getReportType, isIncludedReportType, PREVIEW_SECTIONS, shortReportTitle } from '@/lib/report-types';
 import { formatRupees } from '@/lib/format';
 import { colors } from '@/theme/tokens';
 
-/** 15 · Report — locked preview (free users see only the first section). */
+/**
+ * 15 · Report — locked preview for users without an active plan (they see only the first section).
+ * Every report needs the plan first: reports of the user's included type then open straight away; other types go on to their
+ * one-time unlock. A report bought earlier (or already written) is kept and opens again once they subscribe.
+ */
 export default function LockedPreview() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const report = useReport(id);
   const plan = useFeaturedPlan();
+  const reportPricing = useReportPricing();
+  const includedType = useIncludedType();
+  const me = useMe();
   const { checkout, busy } = usePremiumCheckout(id);
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
-  const config = getReportType(report.data?.type);
+  const data = report.data;
+  const config = getReportType(data?.type);
   const [first, ...hidden] = PREVIEW_SECTIONS;
+
+  // Subscribed meanwhile (e.g. from the paywall): this screen no longer applies.
+  if (data && data.access !== 'subscription_required') return <Redirect href={`/report/${id}`} />;
 
   const price = plan.data
     ? formatRupees(plan.data.trialDays > 0 && plan.data.trialPriceInPaise > 0 ? plan.data.trialPriceInPaise : plan.data.priceInPaise)
     : '';
+  const kept = !!data && (data.purchased || data.status === 'complete');
+  const included = !!data && isIncludedReportType(data.type, includedType);
+  // Never paid yet: starting the plan from THIS report makes its type the included one, so it unlocks.
+  const becomesIncluded = !!data && !included && me.data?.includedReportLocked === false;
+  const reportPrice = reportPricing.data?.enabled ? formatRupees(reportPricing.data.priceInPaise) : null;
+  const note = kept
+    ? 'Your report is saved. Renew your plan to read it again.'
+    : included
+      ? `${shortReportTitle(data.type)} reports are included in your plan.`
+      : becomesIncluded
+        ? `Start your plan here and ${shortReportTitle(data.type).toLowerCase()} reports become included in it.`
+        : reportPrice
+          ? `Start your plan, then unlock this report for ${reportPrice}.`
+          : 'Your full reading stays locked until you unlock it.';
+  const cta = kept ? 'Renew my plan' : included || becomesIncluded ? 'Unlock my report' : 'Start my plan';
 
   return (
     <Screen
@@ -37,7 +63,7 @@ export default function LockedPreview() {
       footer={
         <>
           <PrimaryButton
-            label={price ? `Unlock my report · ${price}` : 'Unlock my report'}
+            label={price ? `${cta} · ${price}` : cta}
             onPress={() => (plan.data ? void checkout(plan.data) : router.push({ pathname: '/paywall', params: { reportId: id } }))}
             loading={busy}
           />
@@ -47,7 +73,7 @@ export default function LockedPreview() {
     >
       <Heading
         eyebrow="Report preview · Locked"
-        title={'Your story is\nwaiting for you.'}
+        title={kept ? 'Your report is\nsafe with us.' : 'Your story is\nwaiting for you.'}
         subtitle="A glimpse of what your reading explores."
       />
 
@@ -83,7 +109,7 @@ export default function LockedPreview() {
             </View>
           </Card>
           <AppText variant="small" align="center">
-            Your full reading stays locked until you unlock it.
+            {note}
           </AppText>
         </View>
       )}

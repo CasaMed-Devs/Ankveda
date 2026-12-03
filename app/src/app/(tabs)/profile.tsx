@@ -120,7 +120,7 @@ export default function Profile() {
           onPress={() => router.push('/profile-details')}
         />
         <ArrowCard title="Ankveda Premium" subtitle={premiumSubtitle} onPress={() => router.push('/paywall')} />
-        <ArrowCard title="Invoices" subtitle="Tax invoices for your trial and subscription" onPress={() => router.push('/invoices')} />
+        <ArrowCard title="Invoices" subtitle="Tax invoices for your plan and report payments" onPress={() => router.push('/invoices')} />
         <ArrowCard title="Help & support" subtitle="Facing an issue? Write to us" onPress={() => void openSupport()} />
       </View>
 

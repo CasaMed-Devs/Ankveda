@@ -16,6 +16,8 @@ export const metaEventBodySchema = z.object({
       currency: z.string().trim().length(3).optional(),
       planId: short.optional(),
       subscriptionId: short.optional(),
+      /** Report purchases (contentType 'report'). */
+      orderId: short.optional(),
       contentType: short.optional(),
       method: short.optional(),
     })
@@ -28,9 +30,16 @@ export const metaEventBodySchema = z.object({
 
 export type MetaEventInput = z.infer<typeof metaEventBodySchema>;
 
-/** Purchase is keyed by subscription id, so the same purchase reported twice is stored once. */
-export const metaEventDocId = (input: Pick<MetaEventInput, 'event' | 'params'>): string | null =>
-  input.event === 'Purchase' && input.params?.subscriptionId ? `Purchase_${input.params.subscriptionId}` : null;
+/**
+ * Purchase is keyed by subscription id (or the order id of a report purchase), so the same purchase reported
+ * twice is stored once.
+ */
+export const metaEventDocId = (input: Pick<MetaEventInput, 'event' | 'params'>): string | null => {
+  if (input.event !== 'Purchase') return null;
+  if (input.params?.subscriptionId) return `Purchase_${input.params.subscriptionId}`;
+  if (input.params?.orderId) return `Purchase_${input.params.orderId}`;
+  return null;
+};
 
 export const buildMetaEventDoc = (userId: string, input: MetaEventInput, now = Date.now()): MetaEventDoc => ({
   event: input.event,

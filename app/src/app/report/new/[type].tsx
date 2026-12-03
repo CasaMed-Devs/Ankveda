@@ -7,9 +7,10 @@ import { InfoCard } from '@/components/Cards';
 import { DateField, OptionField, PhoneField, TextField } from '@/components/Fields';
 import { Heading } from '@/components/Heading';
 import { FooterNote, Screen } from '@/components/Screen';
+import { appAlert } from '@/components/AppAlert';
 import { ApiError } from '@/lib/api';
-import { useCreateReport, useMe } from '@/lib/queries';
-import { FIELD_LABELS, getReportType, PERIOD_OPTIONS, type ReportField } from '@/lib/report-types';
+import { keys, queryClient, useCreateReport, useMe } from '@/lib/queries';
+import { FIELD_LABELS, getReportType, PERIOD_OPTIONS, shortReportTitle, type ReportField } from '@/lib/report-types';
 import type { ReportInput } from '@/lib/types';
 import { colors } from '@/theme/tokens';
 
@@ -41,9 +42,14 @@ const validate = (fields: ReportField[], input: ReportInput): Errors => {
   return errors;
 };
 
-/** 08–13 (+ Car) · Report details form, driven by the report type config. */
+/**
+ * 08–13 (+ Car) · Report details form, driven by the report type config.
+ * `pick=1`: opened from "Pick your report" (onboarding) — Generate also makes this type the one included in
+ * the plan (final, saved by the server with the report), then the trial paywall opens for this report.
+ */
 export default function ReportForm() {
-  const { type } = useLocalSearchParams<{ type: string }>();
+  const { type, pick } = useLocalSearchParams<{ type: string; pick?: string }>();
+  const isPick = pick === '1';
   const config = getReportType(type);
   const me = useMe();
   const create = useCreateReport();
@@ -88,11 +94,30 @@ export default function ReportForm() {
       if (value) (payload as Record<string, string>)[field] = value.trim();
     }
     create.mutate(
-      { type: config.type, input: payload },
+      { type: config.type, input: payload, pick: isPick },
       {
         onSuccess: ({ report }) => {
+          if (isPick) {
+            // Onboarding done: Home underneath (the picker is closed), the report's next step on top —
+            // the trial paywall for this report, or the processing screen when the plan is already active.
+            router.dismissAll();
+            router.replace('/home');
+            if (report.status === 'processing') router.push(`/report/${report.id}/processing`);
+            else router.push({ pathname: '/paywall', params: { reportId: report.id } });
+            return;
+          }
           if (report.status === 'processing') router.replace(`/report/${report.id}/processing`);
-          else router.replace(`/report/${report.id}/unlock`);
+          // Locked: the report screen routes to the preview (no plan) or the one-time unlock (not included).
+          else router.replace(`/report/${report.id}`);
+        },
+        onError: (error) => {
+          // Another type was already picked (e.g. on another device): the pick is final — go on with that one.
+          if (isPick && error instanceof ApiError && error.code === 'pick_final') {
+            void queryClient.invalidateQueries({ queryKey: keys.me });
+            appAlert({ title: 'Your report is already chosen', message: error.message });
+            router.dismissAll();
+            router.replace('/home');
+          }
         },
       },
     );
@@ -170,19 +195,21 @@ export default function ReportForm() {
 
   return (
     <Screen
-      headerAction={{ label: 'Reports', onPress: () => router.back() }}
+      headerAction={{ label: isPick ? 'Change' : 'Reports', onPress: () => router.back() }}
       footer={
         <>
           {create.error ? (
             <FooterNote color={colors.danger}>
               {create.error instanceof ApiError ? create.error.message : 'Could not create your report. Please try again.'}
             </FooterNote>
+          ) : isPick ? (
+            <FooterNote>{`${shortReportTitle(config.type)} reports will be included in your plan.`}</FooterNote>
           ) : (
             <FooterNote>
               Your details stay private and secure.
             </FooterNote>
           )}
-          <PrimaryButton label={config.cta} onPress={submit} loading={create.isPending} />
+          <PrimaryButton label={isPick ? 'Generate my report' : config.cta} onPress={submit} loading={create.isPending} />
         </>
       }
     >

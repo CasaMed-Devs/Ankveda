@@ -25,8 +25,10 @@ Both use the Firestore `(default)` database in `ankveda-e6471` (asia-south2).
 | Area | Behaviour |
 |---|---|
 | Login | Phone number + 6-digit OTP sent by **VoiceNSMS** (DLT sender `HOTIPL`, template `81917` "Your <app>  App login OTP is <otp> , HouseofTech"). Codes are random, hashed, single-use, valid 5 min; 25 s resend wait, 5 wrong attempts, max `OTP_DAILY_LIMIT` (default 8) SMS per number per day. `OTP_TEST_NUMBERS` gives fixed codes without SMS (Play review / QA). Without VoiceNSMS config it falls back to a fixed `DUMMY_OTP` shown in the app. |
-| Free users | Can fill any report form and see the **locked preview**. Home birth number, Daily, Chat and full reports open the paywall. |
-| Premium | Razorpay **auto-renewing subscription**. The paywall shows the **one featured plan** from the backend — price and trial are set in the admin dashboard (Paywall & Pricing). |
+| Onboarding | Splash → Intro → Login → OTP → About you → **subscription paywall** (closable) → Home. Every user without an active plan sees the paywall again on each app open; the trial is offered once per account, after that the monthly price. |
+| Free users | Can fill any report form and see the **locked preview**. Home birth number, Daily, Chat and every report open the paywall. |
+| Plan (trial or monthly) | Razorpay **auto-renewing subscription**. Unlocks **astrologer chat, daily guidance, the Home birth number and unlimited Name numerology reports**. The paywall shows the **one featured plan** from the backend — price and trial are set in the admin dashboard (Paywall & Pricing). |
+| Report purchases | Every other report type (Phone, Birth date, Compatibility, Career, Future, Car) is a **one-time Razorpay order per report**, only for subscribers. One price for all types (default ₹299), set in the admin dashboard. Without an active plan **every report is locked**, bought ones too; they open again when the user subscribes again. Access rules: `backend/src/services/reportAccess.ts`. |
 | Reports | Name, Phone, Birth date, Compatibility, Career, Future, Car number. Numbers are calculated with Chaldean rules (matches the Figma example: Aarav Sharma → 27 → 9), enriched with **astrologyapi.com** numerology data, and written by **OpenAI**. Generated once and kept. |
 | Daily | Personal lucky number/time + a short message (Astrology API + OpenAI), cached per user per day. |
 | Chat | AI astrologer via the astrologyapi.com **Astro Chat API**; the conversation session is kept per user. No message limit. History saved. |
@@ -112,7 +114,7 @@ npx firebase-tools deploy                 # functions, Firestore rules/indexes, 
 ```
 
 Then:
-- **Razorpay webhook**: Dashboard → Account & Settings → Webhooks → add `<api>/webhooks/razorpay` with secret = `RAZORPAY_WEBHOOK_SECRET`. Events: `subscription.authenticated`, `subscription.activated`, `subscription.charged`, `subscription.pending`, `subscription.halted`, `subscription.cancelled`, `subscription.completed`, `subscription.paused`, `subscription.resumed`, `payment.authorized`, `payment.captured`, `payment.failed`, `refund.created`, `refund.processed`. Billing data model: see `docs/DATABASE.md` → *Billing*.
+- **Razorpay webhook**: Dashboard → Account & Settings → Webhooks → add `<api>/webhooks/razorpay` with secret = `RAZORPAY_WEBHOOK_SECRET`. Events: `subscription.authenticated`, `subscription.activated`, `subscription.charged`, `subscription.pending`, `subscription.halted`, `subscription.cancelled`, `subscription.completed`, `subscription.paused`, `subscription.resumed`, `payment.authorized`, `payment.captured`, `payment.failed`, `refund.created`, `refund.processed`, `order.paid` (report purchases). Billing data model: see `docs/DATABASE.md` → *Billing*.
 - **Pricing**: open `https://<project-id>.web.app`, sign in as an admin → *Paywall & Pricing*.
 - **App**: set `EXPO_PUBLIC_API_TARGET=firebase` (and `EXPO_PUBLIC_API_URL_FIREBASE=https://<project-id>.web.app/api` if it differs) and build with EAS (`npx eas-cli@latest build -p android`).
 
@@ -123,6 +125,7 @@ Admin dashboard → **Paywall & Pricing**:
 - **Trial** (on/off, days, amount) is edited in place. The trial is applied when a subscription is created, not stored in the Razorpay plan, so no Razorpay plan id is involved.
 - **Monthly amount**: Razorpay plan amounts cannot be edited. Saving a new amount either creates a new Razorpay plan through the API, or links a plan you created in Razorpay (its amount, period and currency are verified first). The new plan becomes the paywall plan and the old one is archived. Existing subscribers keep their price; new checkouts use the new one immediately.
 - **Disable the monthly plan** to hide it from the paywall (the app shows "Premium plans are being prepared").
+- **One-time report purchase**: one price for every report type not included in the plan (default ₹299), plus an on/off switch. No Razorpay plan is involved — each purchase is a Razorpay order created at checkout — so a new price applies to the next checkout; an open checkout keeps its price. Switched off, paid reports show "Coming soon" (bought ones still open while the plan is active).
 
 ## Admin dashboard
 

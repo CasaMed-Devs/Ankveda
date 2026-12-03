@@ -11,11 +11,13 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/AppText';
-import { backgroundGradient, spacing } from '@/theme/tokens';
+import { backgroundGradient, borderWidth, colors, spacing } from '@/theme/tokens';
 
-type HeaderAction = { label: string; onPress: () => void };
+/** Top-right of the header: a text link ("Reports"), or a round ✕ button (label = its accessibility label). */
+type HeaderAction = { label: string; onPress: () => void; icon?: 'close' };
 
 type ScreenProps = {
   children: ReactNode;
@@ -26,16 +28,16 @@ type ScreenProps = {
   headerActionTone?: 'gold' | 'muted';
   showBrand?: boolean;
   scroll?: boolean;
-  /** Extra bottom space reserved for the floating tab bar. */
+  /** Extra bottom space reserved for the bottom tab bar. */
   withTabBar?: boolean;
-  /** No bottom padding: content (a list) runs under the floating tab bar and pads its own end. */
+  /** No bottom padding: content (a list) runs under the bottom tab bar and pads its own end. */
   bleedBottom?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
   /** The screen's ScrollView, e.g. to scroll a focused field into view. */
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 };
 
-export const TAB_BAR_SPACE = 96;
+export const TAB_BAR_SPACE = 64;
 const FOOTER_BOTTOM_GAP = 20;
 /** Gap under the footer button while the keyboard is open (the keyboard covers the safe area). */
 const FOOTER_KEYBOARD_GAP = 12;
@@ -98,7 +100,19 @@ export const Screen = ({
   const header = showBrand ? (
     <View style={styles.header}>
       <AppText variant="brand">Ankveda</AppText>
-      {headerAction ? (
+      {headerAction?.icon === 'close' ? (
+        <Pressable
+          hitSlop={10}
+          onPress={headerAction.onPress}
+          accessibilityRole="button"
+          accessibilityLabel={headerAction.label}
+          style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
+        >
+          <Svg width={13} height={13} viewBox="0 0 14 14">
+            <Path d="M1.5 1.5L12.5 12.5M12.5 1.5L1.5 12.5" stroke={colors.gold} strokeWidth={1.6} strokeLinecap="round" />
+          </Svg>
+        </Pressable>
+      ) : headerAction ? (
         <Pressable hitSlop={12} onPress={headerAction.onPress} accessibilityRole="link">
           <AppText variant={headerActionTone === 'gold' ? 'label' : 'small'}>{headerAction.label}</AppText>
         </Pressable>
@@ -151,6 +165,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 32,
   },
+  closeButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.cardSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+  },
+  pressed: { opacity: 0.6 },
   footer: { paddingHorizontal: spacing.gutter, paddingTop: 12, gap: 14, backgroundColor: 'transparent' },
   footerNote: { marginBottom: 14 },
 });

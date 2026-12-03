@@ -30,6 +30,7 @@ import {
 } from '../services/admin/lists';
 import { pageSizeOf } from '../services/admin/paging';
 import { getPricing, updatePricing } from '../services/admin/pricing';
+import { updateReportPricing } from '../services/reportPricing';
 import { getOverview, getSeries, rebuildSeries } from '../services/admin/stats';
 import { adminExpire, grantSubscription } from '../services/admin/subscriptionActions';
 import { istDateStart, isDateKey } from '../services/admin/time';
@@ -37,8 +38,9 @@ import { getUserDetail } from '../services/admin/userDetail';
 import { listMetaEvents, metaEventSummary } from '../services/metaEvents';
 import { getInvoice, listInvoices } from '../services/invoice';
 import { buildInvoiceHtml } from '../services/invoiceHtml';
+import { startIncludedReports } from '../services/pendingReports';
 import { razorpayConfigured } from '../services/razorpay';
-import { META_EVENT_NAMES, type AuditAction } from '../types';
+import { META_EVENT_NAMES, REPORT_TYPES, type AuditAction } from '../types';
 
 export const adminRouter = Router();
 
@@ -155,6 +157,8 @@ const grantSchema = z
     durationDays: z.number().int().min(1).max(3650).optional(),
     expiryDate: z.string().refine(isDateKey, 'Invalid expiry date').optional(),
     notes: z.string().trim().max(500).optional(),
+    /** Paid report types to unlock for the length of the grant. */
+    unlockedReportTypes: z.array(z.enum(REPORT_TYPES)).max(REPORT_TYPES.length).optional(),
   })
   .refine((g) => g.durationDays || g.expiryDate, { message: 'Choose a duration or an expiry date.' });
 
@@ -177,9 +181,12 @@ adminRouter.post(
         // Expiry date is inclusive: access lasts until the end of that IST day.
         endAt: input.expiryDate ? istDateStart(input.expiryDate) + DAY_MS : undefined,
         notes: input.notes ?? null,
+        unlockedReportTypes: input.unlockedReportTypes,
       },
       actorOf(req),
     );
+    // Access just started: generate the user's waiting reports of their included type.
+    await startIncludedReports(String(req.params.id));
     res.status(201).json({ subscription: subscriptionRow(subscription.id, subscription) });
   }),
 );
@@ -341,6 +348,23 @@ adminRouter.put(
   }),
 );
 
+/** One-time report purchase price (one price for every report type not included in the plan). */
+adminRouter.put(
+  '/admin/pricing/report',
+  handle(async (req, res) => {
+    const input = parseBody(
+      z.object({
+        expectedUpdatedAt: z.number().int().min(0),
+        priceInPaise: z.number().int().min(100, 'The report price must be at least ₹1.').max(10_000_000),
+        enabled: z.boolean(),
+      }),
+      req.body,
+    );
+    await updateReportPricing(input, actorOf(req));
+    res.json(await getPricing());
+  }),
+);
+
 // ── Audit log ────────────────────────────────────────────────────────────────
 
 const AUDIT_ACTIONS: AuditAction[] = [
@@ -349,6 +373,7 @@ const AUDIT_ACTIONS: AuditAction[] = [
   'plan.create',
   'plan.update',
   'pricing.update',
+  'pricing.report_update',
   'subscription.grant',
   'subscription.expire',
   'subscription.cancel_renewal',

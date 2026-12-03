@@ -24,15 +24,17 @@ export default function Processing() {
   const stage = data?.stage ?? 'received';
   const reached = (s: ReportStage) => STAGE_ORDER.indexOf(stage) >= STAGE_ORDER.indexOf(s);
 
+  // Ready — or no longer readable (plan ended / purchase refunded): /report/:id routes to the right screen.
+  const leave = data?.status === 'complete' || (!!data && data.access !== 'open');
   useEffect(() => {
-    if (data?.status === 'complete') router.replace(`/report/${id}`);
-  }, [data?.status, id]);
+    if (leave) router.replace(`/report/${id}`);
+  }, [leave, id]);
 
   const failed = data?.status === 'failed';
 
   const steps = [
     { label: 'Details received', done: true },
-    { label: 'Payment confirmed · Access unlocked', done: true },
+    { label: 'Access unlocked', done: true },
     { label: 'Connecting your personal numbers', done: reached('writing') },
     { label: 'Preparing your insights', done: reached('done') },
   ];

@@ -277,7 +277,7 @@ export const listSubscriptions = async (query: { pageSize: number; cursor?: stri
 
 // ── Transactions ─────────────────────────────────────────────────────────────
 
-export const TRANSACTION_FILTERS = ['all', 'captured', 'failed', 'refunded'] as const;
+export const TRANSACTION_FILTERS = ['all', 'captured', 'failed', 'refunded', 'reports'] as const;
 export type TransactionFilter = (typeof TRANSACTION_FILTERS)[number];
 
 export const transactionRow = (
@@ -295,7 +295,9 @@ export const transactionRow = (
   userPhone: user?.phone ?? null,
   subscriptionId: t.subscriptionId,
   planId: t.planId,
-  planName: planName ?? null,
+  /** Report purchases have no plan: "Compatibility report". */
+  planName: planName ?? (t.kind === 'report' ? 'Report purchase' : null),
+  reportId: t.reportId ?? null,
   amountInPaise: t.amountInPaise,
   refundedAmountInPaise: t.refundedAmountInPaise,
   feeInPaise: t.feeInPaise,
@@ -333,6 +335,7 @@ export const listTransactions = async (query: {
   if (query.filter === 'captured') base = base.where('status', '==', 'captured');
   if (query.filter === 'failed') base = base.where('status', '==', 'failed');
   if (query.filter === 'refunded') base = base.where('status', 'in', ['refunded', 'partially_refunded']);
+  if (query.filter === 'reports') base = base.where('kind', '==', 'report');
   if (query.from) base = base.where('paymentCreatedAt', '>=', ts(query.from));
   if (query.to) base = base.where('paymentCreatedAt', '<', ts(query.to));
 
@@ -342,7 +345,7 @@ export const listTransactions = async (query: {
   ]);
   const [names, plans] = await Promise.all([userNames(page.items.map((t) => t.userId)), planNames()]);
   return {
-    items: page.items.map((t) => transactionRow(t.id, t, names.get(t.userId), plans.get(t.planId))),
+    items: page.items.map((t) => transactionRow(t.id, t, names.get(t.userId), planOf(plans, t.planId))),
     nextCursor: page.nextCursor,
     total,
   };
@@ -353,6 +356,9 @@ export const planNames = async () => {
   const snap = await refs.plans().select('name').get();
   return new Map(snap.docs.map((d) => [d.id, (d.get('name') as string) ?? null]));
 };
+
+/** Plan name of a payment (report purchases have no plan). */
+export const planOf = (plans: Map<string, string | null>, planId: string | null) => (planId ? plans.get(planId) : undefined);
 
 // ── Audit log ────────────────────────────────────────────────────────────────
 

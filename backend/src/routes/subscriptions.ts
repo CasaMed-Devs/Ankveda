@@ -5,6 +5,8 @@ import { z } from 'zod';
 
 import { plansRepo, subscriptionsRepo, termsOf } from '../db/repositories/billing';
 import { webhookEventsRepo } from '../db/repositories/ops';
+import { reportsRepo } from '../db/repositories/reports';
+import { usersRepo } from '../db/repositories/users';
 import { uidOf } from '../lib/auth';
 import { handle, HttpError, parseBody } from '../lib/http';
 import { logger } from '../lib/logger';
@@ -26,6 +28,7 @@ import {
   type RazorpayPaymentLike,
 } from '../services/billingRules';
 import { isPremiumUser, publicUser } from '../services/entitlement';
+import { settleReportOrder } from '../services/reportOrders';
 import {
   cancelRazorpaySubscription,
   createRazorpaySubscription,
@@ -56,8 +59,13 @@ subscriptionsRouter.post(
   '/subscriptions',
   handle(async (req, res) => {
     const uid = uidOf(req);
-    const { planId } = parseBody(z.object({ planId: z.string().min(1) }), req.body);
+    const { planId, reportId } = parseBody(
+      z.object({ planId: z.string().min(1), reportId: z.string().min(1).max(128).optional() }),
+      req.body,
+    );
     const user = await loadUser(uid);
+    // The report this checkout is bought from (its preview / the paywall opened for it). Only the user's own.
+    const checkoutFrom = reportId ? await reportsRepo.get(uid, reportId) : null;
     if (!canStartCheckout(user.entitlement)) throw new HttpError(409, 'You already have Ankveda Premium.', 'already_premium');
 
     const plan = await plansRepo.get(planId);
@@ -88,6 +96,14 @@ subscriptionsRouter.post(
       });
       subscriptionId = subscription.id;
     }
+
+    // Remember which report this checkout came from (null = none), for the activation that pays it: on the
+    // account's first access that report's type becomes the included one (services/billing syncSubscription).
+    // Written on every checkout, so a later checkout from Home clears a report left by an abandoned one.
+    await usersRepo.setCheckoutReport(
+      uid,
+      checkoutFrom && reportId ? { subscriptionId, reportId, type: checkoutFrom.type } : null,
+    );
 
     const billingFrom = deferredStartAt ? new Date(deferredStartAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : null;
     res.json({
@@ -278,11 +294,12 @@ const rawBodyOf = (req: Request) => {
  * Razorpay webhook → <api>/webhooks/razorpay. The FALLBACK for checkouts (the app polls first) and the
  * only path for renewals, failed renewals and refunds. Subscribe to:
  *   subscription.authenticated / activated / charged / pending / halted / cancelled / completed / paused / resumed
- *   payment.authorized / captured / failed, refund.created / processed
+ *   payment.authorized / captured / failed, refund.created / processed, order.paid
  * Every event is claimed in webhookEvents (only a fully processed event is a duplicate, so a delivery that
  * failed is processed again on Razorpay's retry), then:
  *   subscription.* → subscriptions/{id} (+ events history, user entitlement)
- *   payments       → transactions/{paymentId}
+ *   payments       → transactions/{paymentId}; a payment on a reportOrders/{orderId} order is a one-time
+ *                    report purchase and is settled by settleReportOrder (unlocks / refunds / revokes the report)
  *   refunds        → the refunded transaction is re-read from Razorpay
  */
 export const webhookRouter = Router();
@@ -315,7 +332,9 @@ webhookRouter.post(
 
       // Refund events carry the refund; re-read the payment so the transaction shows the refunded amount.
       if (!payment && refund?.payment_id) payment = (await fetchRazorpayPayment(refund.payment_id)) as RazorpayPaymentLike;
-      if (payment?.id) {
+      // One-time report purchase (subscription payments carry an order id too, but have no reportOrders doc).
+      const reportOrder = payment?.id && payment.order_id && !subscription?.id ? await settleReportOrder(payment.order_id, payment, 'webhook') : null;
+      if (payment?.id && !reportOrder) {
         const subscriptionId = await resolveSubscriptionId(payment, subscription?.id);
         if (subscriptionId) await recordTransaction(payment, subscriptionId, { source: 'webhook' });
         else logger.info('Payment is not part of a subscription, ignored', { paymentId: payment.id, event });

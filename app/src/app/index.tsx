@@ -8,14 +8,19 @@ import { AppText } from '@/components/AppText';
 import { ScreenBackground } from '@/components/Screen';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/lib/auth-store';
-import { queryClient, keys } from '@/lib/queries';
+import { goHomeWithPaywall, shouldAutoShowPaywall } from '@/lib/paywall-gate';
+import { queryClient, keys, needsReportPick } from '@/lib/queries';
+import type { User } from '@/lib/types';
 import { colors, fonts } from '@/theme/tokens';
 
 const SPLASH_MS = 1600;
 // The branded pause only runs on cold start; later visits (after login / sign-out) route instantly.
 let splashShown = false;
 
-/** 01 · Splash — shown on launch, then routes to intro / login / about-you / home. */
+/**
+ * 01 · Splash — shown on launch, then routes to intro / login / about-you / home. Users without an active plan
+ * get the subscription paywall on top of Home on every app open (they can close it).
+ */
 export default function Splash() {
   const insets = useSafeAreaInsets();
 
@@ -27,26 +32,33 @@ export default function Splash() {
 
     const decide = async () => {
       const { token, introSeen, user: knownUser } = useAuthStore.getState();
-      let next: '/intro' | '/login' | '/about-you' | '/home' = introSeen ? '/login' : '/intro';
+      let next: '/intro' | '/login' | '/about-you' | '/pick-report' | '/home' = introSeen ? '/login' : '/intro';
+      let user = token ? knownUser : null;
+      // Name + date of birth first, then the report included in the plan, then Home.
+      const stepFor = (u: User) => (!u.fullName || !u.dob ? '/about-you' : needsReportPick(u) ? '/pick-report' : '/home');
 
       if (token && knownUser) {
-        next = knownUser.fullName && knownUser.dob ? '/home' : '/about-you';
+        next = stepFor(knownUser);
       } else if (token) {
         next = '/home';
         try {
-          const { user } = await api.me();
+          user = (await api.me()).user;
           useAuthStore.getState().setUser(user);
           queryClient.setQueryData(keys.me, user);
-          if (!user.fullName || !user.dob) next = '/about-you';
+          next = stepFor(user);
         } catch {
           // Offline or server down: Home shows its own error state. A 401 already signed the user out.
           if (!useAuthStore.getState().token) next = '/login';
         }
       }
+      // Loaded during the splash pause, so Home and the paywall open together.
+      const showPaywall = next === '/home' && (await shouldAutoShowPaywall(user));
 
       const wait = Math.max(0, minimumMs - (Date.now() - started));
       setTimeout(() => {
-        if (!cancelled) router.replace(next);
+        if (cancelled) return;
+        if (next === '/home') goHomeWithPaywall(showPaywall);
+        else router.replace(next);
       }, wait);
     };
 

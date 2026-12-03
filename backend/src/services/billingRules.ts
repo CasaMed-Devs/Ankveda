@@ -150,8 +150,11 @@ export const mergeTransaction = (
   payment: RazorpayPaymentLike,
   link: {
     userId: string;
-    subscriptionId: string;
-    planId: string;
+    /** null for a one-time report purchase. */
+    subscriptionId: string | null;
+    planId: string | null;
+    /** Report purchases only. */
+    reportId?: string | null;
     kind: TransactionKind;
     source: PaymentSyncSource;
     /** expectedAmountOf() for this kind; the value already stored on the document wins. */
@@ -166,6 +169,7 @@ export const mergeTransaction = (
     userId: link.userId,
     subscriptionId: link.subscriptionId,
     planId: link.planId,
+    ...(link.reportId !== undefined || existing?.reportId !== undefined ? { reportId: link.reportId ?? existing?.reportId ?? null } : {}),
     razorpayInvoiceId: payment.invoice_id ?? existing?.razorpayInvoiceId ?? null,
     razorpayOrderId: payment.order_id ?? existing?.razorpayOrderId ?? null,
     amountInPaise: payment.amount,

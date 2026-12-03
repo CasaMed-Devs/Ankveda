@@ -1,4 +1,5 @@
 import type { Entitlement, StoredEntitlement, SubscriptionStatus, UserDoc } from '../types';
+import { includedTypeOf, isLegacySubscriber } from './includedReport';
 
 // Statuses that grant access while the paid period lasts.
 const ACCESS_STATUSES: SubscriptionStatus[] = ['authenticated', 'active', 'pending'];
@@ -21,6 +22,7 @@ export const computeEntitlement = (stored: StoredEntitlement | null | undefined,
     subscriptionId: stored.subscriptionId ?? undefined,
     currentPeriodEnd: stored.currentPeriodEnd ?? undefined,
     cancelAtPeriodEnd: stored.cancelAtPeriodEnd,
+    ...(stored.unlockedReportTypes?.length ? { unlockedReportTypes: stored.unlockedReportTypes } : {}),
   };
 };
 
@@ -37,4 +39,11 @@ export const publicUser = (userId: string, user: UserDoc) => ({
   entitlement: computeEntitlement(user.entitlement),
   /** False once this account has used the trial — the paywall then shows the plan without it. */
   trialEligible: !user.trialUsedAt,
+  /** The report type included in the plan; null = the app must show "pick your report" first. */
+  includedReportType: includedTypeOf(user),
+  /**
+   * True once the account has paid (trial, plan or grant): the included type is frozen. While false, buying
+   * the trial from a report makes that report's type the included one.
+   */
+  includedReportLocked: isLegacySubscriber(user),
 });

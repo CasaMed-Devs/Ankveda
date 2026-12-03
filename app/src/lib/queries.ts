@@ -2,7 +2,7 @@ import { focusManager, QueryClient, useInfiniteQuery, useMutation, useQuery, typ
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useAuthStore } from '@/lib/auth-store';
 import { msUntilIstMidnight, todayIst } from '@/lib/format';
 import type { ChatPage, Report, ReportInput, ReportType, User } from '@/lib/types';
@@ -65,6 +65,8 @@ export const applyUser = (user: User) => {
   void queryClient.invalidateQueries({ queryKey: keys.chat });
   // A purchase / restore may have produced a new invoice.
   void queryClient.invalidateQueries({ queryKey: keys.invoices });
+  // Report access follows the plan: starting / ending it locks or unlocks every report.
+  void queryClient.invalidateQueries({ queryKey: keys.reports });
 };
 
 export const useMe = () => {
@@ -117,37 +119,63 @@ export const useFeaturedPlan = () => {
   const trialEligible = useMe().data?.trialEligible !== false;
   return useQuery({
     queryKey: keys.plan,
-    queryFn: async () => (await api.featuredPlan()).plan,
-    select: (plan) => (plan && !trialEligible ? { ...plan, trialDays: 0, trialPriceInPaise: 0 } : plan),
+    queryFn: api.featuredPlan,
+    select: ({ plan }) => (plan && !trialEligible ? { ...plan, trialDays: 0, trialPriceInPaise: 0 } : plan),
   });
 };
+
+/** One-time price of a report that is not included in the plan (same request as the paywall plan). */
+export const useReportPricing = () =>
+  useQuery({
+    queryKey: keys.plan,
+    queryFn: api.featuredPlan,
+    select: ({ reportPricing }) => reportPricing ?? null,
+  });
 
 export const useReports = () =>
   useQuery({ queryKey: keys.reports, queryFn: async () => (await api.reports()).reports });
 
 /** Polls every 3s while the report is being generated. */
-export const useReport = (id: string) =>
+export const useReport = (id: string, enabled = true) =>
   useQuery({
     queryKey: keys.report(id),
+    enabled: enabled && !!id,
     queryFn: async () => (await api.report(id)).report,
     refetchInterval: (query) => (query.state.data?.status === 'processing' ? 3000 : false),
   });
 
-const cacheReport = (report: Report) => {
+export const cacheReport = (report: Report) => {
   queryClient.setQueryData(keys.report(report.id), report);
   void queryClient.invalidateQueries({ queryKey: keys.reports, exact: true });
 };
 
 export const useCreateReport = () =>
   useMutation({
-    mutationFn: ({ type, input }: { type: ReportType; input: ReportInput }) => api.createReport(type, input),
-    onSuccess: ({ report }) => cacheReport(report),
+    mutationFn: ({ type, input, pick }: { type: ReportType; input: ReportInput; pick?: boolean }) => api.createReport(type, input, pick),
+    onSuccess: ({ report, user }) => {
+      cacheReport(report);
+      // A pick changes what is included in the plan: refresh the user (and everything that depends on it).
+      if (user) applyUser(user);
+    },
   });
+
+/**
+ * The report type included in the user's plan. null = not picked yet; undefined = unknown (loading, or an
+ * older server that has no picks — then nothing is gated on it).
+ */
+export const useIncludedType = () => useMe().data?.includedReportType;
+
+/** Profile complete but no report picked yet: the "pick your report" step comes before Home. */
+export const needsReportPick = (user: User | null | undefined) => !!user && user.includedReportType === null;
 
 export const useGenerateReport = () =>
   useMutation({
     mutationFn: (id: string) => api.generateReport(id),
     onSuccess: ({ report }) => cacheReport(report),
+    // Plan ended / not bought: refetch so the screen showing it routes to the paywall or unlock step.
+    onError: (error, id) => {
+      if (error instanceof ApiError && error.status === 402) void queryClient.invalidateQueries({ queryKey: keys.report(id) });
+    },
   });
 
 export const useSaveReport = () =>

@@ -14,7 +14,7 @@ import { dateTime, istKey, number, pctChange, rupees } from '@/lib/format';
 import { fetchTransactions, useOverview, usePagedList } from '@/lib/queries';
 import type { TransactionRow } from '@/lib/types';
 
-const KIND = { trial: 'Trial', mandate_auth: 'Autopay setup', first_charge: 'First charge', renewal: 'Renewal' } as const;
+const KIND = { trial: 'Trial', mandate_auth: 'Autopay setup', first_charge: 'First charge', renewal: 'Renewal', report: 'Report purchase' } as const;
 const VIA = { polling: 'via polling', webhook: 'via webhook' } as const;
 
 export const PaymentsPage = () => {
@@ -133,6 +133,7 @@ export const PaymentsPage = () => {
               { value: 'captured', label: 'Successful' },
               { value: 'failed', label: 'Failed' },
               { value: 'refunded', label: 'Refunded' },
+              { value: 'reports', label: 'Reports' },
             ]}
           />
           <div className="flex flex-wrap items-center gap-1.5">

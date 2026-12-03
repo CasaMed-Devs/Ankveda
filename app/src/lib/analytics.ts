@@ -16,7 +16,7 @@ type EventParams = Record<string, string | number>;
 
 /** What we copy to our own server (see backend/src/routes/analytics.ts). */
 type ServerEvent = 'CompleteRegistration' | 'Login' | 'ViewContent' | 'InitiatedCheckout' | 'Purchase';
-type ServerParams = { value?: number; currency?: string; planId?: string; subscriptionId?: string; contentType?: string; method?: string };
+type ServerParams = { value?: number; currency?: string; planId?: string; subscriptionId?: string; orderId?: string; contentType?: string; method?: string };
 
 /** Copy of every Meta event to our backend (admin dashboard + logs). Best-effort: a failure never reaches the user. */
 const report = (event: ServerEvent, params?: ServerParams) => {
@@ -105,5 +105,31 @@ export const analytics = {
       subscriptionId: params.subscriptionId,
       contentType: 'subscription',
     });
+  },
+
+  /** Checkout opened for a one-time report purchase. */
+  logReportCheckout(params: { reportType: string; amount: number; orderId: string; currency?: string }) {
+    safe('InitiatedCheckout', ({ AppEventsLogger: l }) =>
+      l.logEvent(l.AppEvents.InitiatedCheckout, params.amount, {
+        [l.AppEventParams.ContentType]: 'report',
+        [l.AppEventParams.ContentID]: params.reportType,
+        [l.AppEventParams.Currency]: params.currency ?? 'INR',
+        [l.AppEventParams.NumItems]: 1,
+      }),
+    );
+    report('InitiatedCheckout', { value: params.amount, currency: params.currency ?? 'INR', orderId: params.orderId, contentType: 'report' });
+  },
+
+  /** A one-time report purchase confirmed by the backend. */
+  logReportPurchase(params: { reportType: string; amount: number; orderId: string; currency?: string }) {
+    safe('Purchase', ({ AppEventsLogger: l }) =>
+      l.logPurchase(params.amount, params.currency ?? 'INR', {
+        [l.AppEventParams.ContentType]: 'report',
+        [l.AppEventParams.ContentID]: params.reportType,
+        [l.AppEventParams.NumItems]: 1,
+        [l.AppEventParams.OrderId]: params.orderId,
+      } satisfies EventParams),
+    );
+    report('Purchase', { value: params.amount, currency: params.currency ?? 'INR', orderId: params.orderId, contentType: 'report' });
   },
 };

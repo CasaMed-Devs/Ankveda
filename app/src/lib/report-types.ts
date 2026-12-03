@@ -138,3 +138,14 @@ export const getReportType = (type: string | undefined): ReportTypeConfig | unde
   REPORT_TYPES.find((r) => r.type === type);
 
 export const isReportType = (value: string | undefined): value is ReportType => !!getReportType(value);
+
+/**
+ * Each user's plan includes ONE report type — the one they picked after "About you" (User.includedReportType,
+ * decided by the server: backend/src/services/includedReport.ts). Unlimited reports of it while subscribed;
+ * every other type is a one-time purchase per report.
+ */
+export const isIncludedReportType = (type: ReportType, includedType: ReportType | null | undefined) => type === includedType;
+
+/** "Career", "Name", "Car number" — the type title without the trailing "numerology". */
+export const shortReportTitle = (type: ReportType | null | undefined) =>
+  getReportType(type ?? undefined)?.title.replace(/ numerology$/i, '') ?? '';

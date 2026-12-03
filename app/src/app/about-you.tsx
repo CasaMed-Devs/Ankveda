@@ -9,7 +9,8 @@ import { Heading } from '@/components/Heading';
 import { FooterNote, Screen } from '@/components/Screen';
 import { ApiError } from '@/lib/api';
 import { useAuthStore } from '@/lib/auth-store';
-import { useUpdateMe } from '@/lib/queries';
+import { goHomeWithPaywall, shouldAutoShowPaywall } from '@/lib/paywall-gate';
+import { needsReportPick, useUpdateMe } from '@/lib/queries';
 import { colors } from '@/theme/tokens';
 
 /** Time for the keyboard / footer to settle before scrolling the date field into view. */
@@ -23,6 +24,8 @@ export default function AboutYou() {
   const [nameTouched, setNameTouched] = useState(false);
   const [dobTouched, setDobTouched] = useState(false);
   const [dobFocused, setDobFocused] = useState(false);
+  // Saved, now deciding on the paywall: keep the button busy so a second tap can't save / navigate twice.
+  const [leaving, setLeaving] = useState(false);
   const update = useUpdateMe();
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -37,6 +40,7 @@ export default function AboutYou() {
 
   /** Continue walks the form: missing name → name field; then date of birth; then save. */
   const submit = () => {
+    if (update.isPending || leaving) return;
     if (!nameValid) {
       setNameTouched(true);
       nameRef.current?.focus();
@@ -48,7 +52,21 @@ export default function AboutYou() {
       focusDob();
       return;
     }
-    update.mutate({ fullName: fullName.trim(), dob }, { onSuccess: () => router.replace('/home') });
+    // New users pick the report included in their plan next (the paywall follows it). Anyone who already has
+    // one goes Home, with the paywall on top when they have no active plan.
+    update.mutate(
+      { fullName: fullName.trim(), dob },
+      {
+        onSuccess: async ({ user }) => {
+          if (needsReportPick(user)) {
+            router.replace('/pick-report');
+            return;
+          }
+          setLeaving(true);
+          goHomeWithPaywall(await shouldAutoShowPaywall(user));
+        },
+      },
+    );
   };
 
   return (
@@ -63,7 +81,7 @@ export default function AboutYou() {
           ) : (
             <FooterNote>Your details stay private and secure.</FooterNote>
           )}
-          <PrimaryButton label="Continue" onPress={submit} loading={update.isPending} />
+          <PrimaryButton label="Continue" onPress={submit} loading={update.isPending || leaving} />
         </>
       }
     >

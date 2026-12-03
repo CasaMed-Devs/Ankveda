@@ -17,7 +17,9 @@
  *                                                ← users.entitlement.subscriptionId (current access),
  *                                                ← users.latestSubscriptionId / users.subscriptionIds[] (every checkout)
  *   subscriptions/{id}/events/{auto}             append-only status history
- *   transactions/{razorpayPaymentId}             → subscriptions (subscriptionId), → users, → plans
+ *   transactions/{razorpayPaymentId}             → subscriptions (subscriptionId) or reportOrders (razorpayOrderId), → users, → plans
+ *   reportOrders/{razorpayOrderId}               one-time report purchase → users.userId, → users/{userId}/reports/{reportId}
+ *   appConfig/reportPricing                      price of a one-time report purchase (admin-editable)
  *   otpChallenges/{phone}                        TTL expireAt
  *   webhookEvents/{razorpayEventId}              TTL expireAt (dedupe log)
  *   adminAuditLog/{auto}                         → users (targetUserId), → plans   (server-written, append-only)
@@ -77,6 +79,11 @@ export type StoredEntitlement = {
   cancelAtPeriodEnd: boolean;
   /** Missing on older documents = 'razorpay'. */
   source?: SubscriptionSource;
+  /**
+   * Admin grants only: paid report types this grant unlocks (no purchase needed while it lasts).
+   * Always written (empty for Razorpay subscriptions) so a merge can never carry it over to another subscription.
+   */
+  unlockedReportTypes?: ReportType[];
 };
 
 export type UserDoc = Audited & {
@@ -96,6 +103,20 @@ export type UserDoc = Audited & {
   subscriptionIds?: string[];
   /** When this account first used the trial. Set ⇒ later purchases have no trial. */
   trialUsedAt?: number | null;
+  /**
+   * The report type included in this account's subscription (unlimited reports of it). Picked once, right
+   * after "About you", when the first report is generated — final. 'legacy' = Name, written by the backfill
+   * for accounts that subscribed before picking existed. Missing = not picked (see services/reportAccess
+   * includedTypeOf, which also treats past subscribers as Name).
+   */
+  includedReport?: IncludedReport | null;
+  /**
+   * The report the user's latest checkout was opened from (POST /subscriptions with reportId), tied to that
+   * subscription id. When that subscription gives this account its FIRST access, the report's type becomes the
+   * included type (services/includedReport includedTypeOnActivation) — then this is cleared. null = checkout
+   * opened without a report (Home / Profile / Chat).
+   */
+  checkoutReport?: { subscriptionId: string; reportId: string; type: ReportType } | null;
   /** Legacy astrologyapi.com chat session (chat now runs on Persona API). */
   chat: { astroSessionId: string | null; profileKey: string | null } | null;
   /**
@@ -130,6 +151,15 @@ export const REPORT_TYPES = ['name', 'phone', 'birthdate', 'compatibility', 'car
 export type ReportType = (typeof REPORT_TYPES)[number];
 export type ReportStatus = 'locked' | 'processing' | 'complete' | 'failed';
 export type ReportStage = 'received' | 'numbers' | 'writing' | 'done';
+
+export type IncludedReport = {
+  type: ReportType;
+  /** user_pick = onboarding pick; checkout = the report the first trial/plan was bought from; legacy = Name (backfill). */
+  source: 'user_pick' | 'checkout' | 'legacy';
+  /** The report created with the pick, or the one the trial was bought from (null for legacy). */
+  reportId: string | null;
+  chosenAt: number;
+};
 
 export type ReportInput = {
   fullName?: string;
@@ -171,7 +201,25 @@ export type ReportDoc = Audited & {
   lockedUntil: number | null;
   generator: { model: string; astroSource: string } | null;
   completedAt: number | null;
+  /**
+   * One-time purchase that unlocks this report (types not included in the subscription). Set once the
+   * payment is captured; revokedAt is set when the payment is fully refunded. Missing/null = not bought.
+   */
+  purchase?: ReportPurchase | null;
+  /** The open Razorpay order for this report, reused while it is unpaid and the price is unchanged. */
+  pendingOrderId?: string | null;
 };
+
+export type ReportPurchase = {
+  orderId: string;
+  paymentId: string;
+  amountInPaise: number;
+  paidAt: number;
+  revokedAt: number | null;
+};
+
+/** Who can read / generate a report right now (computed, never stored — see services/reportAccess.ts). */
+export type ReportAccess = 'open' | 'subscription_required' | 'purchase_required';
 
 // ── Chat & daily ─────────────────────────────────────────────────────────────
 
@@ -278,7 +326,13 @@ export type SubscriptionDoc = Audited & {
    * Missing on older documents = 'razorpay'.
    */
   source?: SubscriptionSource;
-  grant?: { grantedBy: AdminActor; notes: string | null; grantedAt: number } | null;
+  grant?: {
+    grantedBy: AdminActor;
+    notes: string | null;
+    grantedAt: number;
+    /** Paid report types unlocked for the length of the grant (empty/missing = none). */
+    unlockedReportTypes?: ReportType[];
+  } | null;
   /**
    * Set when an admin ends access immediately. Caps currentPeriodEnd for good, so a later
    * Razorpay webhook (e.g. subscription.cancelled) cannot restore access.
@@ -329,8 +383,9 @@ export type TransactionStatus = 'created' | 'authorized' | 'captured' | 'failed'
  * trial        — the upfront trial amount
  * mandate_auth — refundable autopay authorisation before a deferred first charge (no invoice)
  * first_charge — the first recurring cycle; renewal — every later cycle
+ * report       — a one-time report purchase (reportOrders), no subscription
  */
-export type TransactionKind = 'trial' | 'mandate_auth' | 'first_charge' | 'renewal';
+export type TransactionKind = 'trial' | 'mandate_auth' | 'first_charge' | 'renewal' | 'report';
 
 /** The payment gateway that processed a payment (only Razorpay today). */
 export type PaymentGateway = 'razorpay';
@@ -343,13 +398,16 @@ export type PaymentGateway = 'razorpay';
 export type PaymentSyncSource = 'polling' | 'webhook';
 
 /**
- * transactions/{razorpayPaymentId} — every payment attempt for a subscription (success, failure, refund).
- * Linked by subscriptionId (Razorpay subscription id) → subscriptions, and userId → users.
+ * transactions/{razorpayPaymentId} — every payment attempt (success, failure, refund).
+ * Subscription payments: subscriptionId → subscriptions, planId → plans.
+ * Report purchases (kind 'report'): subscriptionId/planId null, razorpayOrderId → reportOrders, reportId → the report.
  */
 export type TransactionDoc = Audited & {
   userId: string;
-  subscriptionId: string;
-  planId: string;
+  subscriptionId: string | null;
+  planId: string | null;
+  /** Report purchases only. */
+  reportId?: string | null;
   razorpayInvoiceId: string | null;
   razorpayOrderId: string | null;
   amountInPaise: number;
@@ -382,6 +440,35 @@ export type TransactionDoc = Audited & {
   expectedPriceInPaise?: number | null;
   /** amountInPaise differs from expectedPriceInPaise — grandfathering / plan id mistake to investigate. */
   priceMismatch?: boolean;
+};
+
+export type ReportOrderStatus = 'created' | 'paid' | 'failed' | 'refunded' | 'duplicate_refunded';
+
+/**
+ * reportOrders/{razorpayOrderId} — a one-time purchase of one report. Created when checkout opens;
+ * settled (paid / failed / refunded) by the app's verify call or the Razorpay webhook, whichever comes first.
+ */
+export type ReportOrderDoc = Audited & {
+  userId: string;
+  reportId: string;
+  reportType: ReportType;
+  /** Price at checkout — later admin price changes never alter an open order. */
+  amountInPaise: number;
+  currency: 'INR';
+  status: ReportOrderStatus;
+  paymentId: string | null;
+  paidAt: number | null;
+  /** duplicate_refunded: a second payment for a report that was already bought (refunded automatically). */
+  refundedAt: number | null;
+};
+
+/** appConfig/reportPricing — price of one report purchase (one price for every paid report type). */
+export type ReportPricingDoc = {
+  priceInPaise: number;
+  /** false = paid report types cannot be bought (the app shows "coming soon"). */
+  enabled: boolean;
+  updatedAt: number;
+  updatedBy: AdminActor | null;
 };
 
 /** counters/invoices_{YYYYMM} — last invoice sequence issued in that IST month. */
@@ -423,6 +510,7 @@ export type AuditAction =
   | 'plan.create'
   | 'plan.update'
   | 'pricing.update'
+  | 'pricing.report_update'
   | 'subscription.grant'
   | 'subscription.expire'
   | 'subscription.cancel_renewal'
@@ -509,9 +597,13 @@ export type Entitlement = {
   subscriptionId?: string;
   currentPeriodEnd?: number;
   cancelAtPeriodEnd?: boolean;
+  /** Paid report types unlocked by an admin grant (only sent when there are some). */
+  unlockedReportTypes?: ReportType[];
 };
 
 export type PublicPlan = PlanTerms & { id: string };
+
+export type PublicReportPricing = { priceInPaise: number; enabled: boolean };
 
 export type ChatMessage = {
   id: string;
@@ -550,12 +642,21 @@ export type MetaEventName = (typeof META_EVENT_NAMES)[number];
 /**
  * metaEvents/{id} — a copy of each Meta event the app logged, so it can be checked without Events Manager.
  * It proves the app fired the event, not that Meta accepted it. Purchase uses the id `Purchase_{subscriptionId}`
- * so a repeated report cannot be counted twice. TTL: expireAt (90 days).
+ * (or `Purchase_{orderId}` for a report purchase) so a repeated report cannot be counted twice. TTL: expireAt (90 days).
  */
 export type MetaEventDoc = {
   event: MetaEventName;
   userId: string;
-  params: { value?: number; currency?: string; planId?: string; subscriptionId?: string; contentType?: string; method?: string };
+  params: {
+    value?: number;
+    currency?: string;
+    planId?: string;
+    subscriptionId?: string;
+    /** Report purchases (contentType 'report'). */
+    orderId?: string;
+    contentType?: string;
+    method?: string;
+  };
   platform: string | null;
   appVersion: string | null;
   /** When the app says it happened (device clock). */

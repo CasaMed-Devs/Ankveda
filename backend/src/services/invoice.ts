@@ -2,7 +2,7 @@
  * GST tax invoices for Ankveda payments — ported from the Astro108 invoice service.
  *
  * One invoice per paid Razorpay payment (transactions/{paymentId}): the ₹ trial charge, the first
- * monthly charge and every renewal. Everything printed is taken from what was actually paid — the
+ * monthly charge, every renewal and every one-time report purchase (kind 'report'). Everything printed is taken from what was actually paid — the
  * transaction amount, and the plan terms snapshotted on the subscription at purchase — so a future
  * price change never alters an old invoice and new payments pick up new prices automatically.
  *
@@ -20,9 +20,17 @@ import {
 import { db, refs } from '../db/firestore';
 import { DAY_MS } from '../db/schema';
 import { logger } from '../lib/logger';
-import type { PlanPeriod, SubscriptionDoc, TransactionDoc, TransactionStatus, UserDoc } from '../types';
+import type { PlanPeriod, ReportOrderDoc, ReportType, SubscriptionDoc, TransactionDoc, TransactionStatus, UserDoc } from '../types';
+import { REPORT_TYPE_LABELS } from './reportAccess';
 
-export type InvoiceType = 'trial' | 'monthly';
+export type InvoiceType = 'trial' | 'monthly' | 'report';
+
+/** What a payment paid for: a subscription charge, or one report (no service period — start = end). */
+type InvoiceSource = { kind: 'subscription'; sub: SubscriptionDoc } | { kind: 'report'; reportType: ReportType | null };
+
+/** "Compatibility report · Ankveda" */
+export const describeReportInvoice = (reportType: ReportType | null) =>
+  `${reportType ? REPORT_TYPE_LABELS[reportType] : 'Numerology'} report · ${INVOICE_APP_NAME}`;
 
 /** Same shape as Astro108's Invoice (the template reads it). Money in rupees, instants as ISO strings. */
 export interface Invoice {
@@ -196,18 +204,18 @@ const accountOf = async (userId: string): Promise<UserDoc | undefined> =>
 const buildInvoice = (
   paymentId: string,
   payment: TransactionDoc & { invoiceNumber: string },
-  sub: SubscriptionDoc,
+  source: InvoiceSource,
   customer: Invoice['customer'],
 ): AdminInvoice => {
-  const type: InvoiceType = payment.kind === 'trial' ? 'trial' : 'monthly';
   const paidAt = new Date(payment.paymentCreatedAt);
-  const period = invoicePeriod(type, paidAt, sub);
+  const type: InvoiceType = source.kind === 'report' ? 'report' : payment.kind === 'trial' ? 'trial' : 'monthly';
+  const period = source.kind === 'report' ? { start: paidAt, end: paidAt } : invoicePeriod(type, paidAt, source.sub);
   const amount = payment.amountInPaise / 100;
   return {
     id: paymentId,
     invoiceNumber: payment.invoiceNumber,
     type,
-    description: describeInvoice(type, sub.planSnapshot),
+    description: source.kind === 'report' ? describeReportInvoice(source.reportType) : describeInvoice(type, source.sub.planSnapshot),
     status: 'paid',
     paymentId,
     subscriptionId: payment.subscriptionId ?? null,
@@ -240,34 +248,57 @@ export async function listInvoices(userId: string, opts: { includeRefunded?: boo
     .sort((a, b) => a.data.paymentCreatedAt - b.data.paymentCreatedAt);
   if (billed.length === 0) return [];
 
-  const subIds = [...new Set(billed.map((t) => t.data.subscriptionId))];
-  const subSnaps = (await db.getAll(...subIds.map((id) => refs.subscriptions().doc(id)))) as DocumentSnapshot<SubscriptionDoc>[];
+  const subIds = [...new Set(billed.map((t) => t.data.subscriptionId).filter((id): id is string => !!id))];
+  const orderIds = [
+    ...new Set(billed.filter((t) => t.data.kind === 'report').map((t) => t.data.razorpayOrderId).filter((id): id is string => !!id)),
+  ];
+  const [subSnaps, orderSnaps] = await Promise.all([
+    subIds.length ? (db.getAll(...subIds.map((id) => refs.subscriptions().doc(id))) as Promise<DocumentSnapshot<SubscriptionDoc>[]>) : [],
+    orderIds.length ? (db.getAll(...orderIds.map((id) => refs.reportOrders().doc(id))) as Promise<DocumentSnapshot<ReportOrderDoc>[]>) : [],
+  ]);
   const subs = new Map(subSnaps.filter((s) => s.exists).map((s) => [s.id, s.data() as SubscriptionDoc]));
+  const orders = new Map(orderSnaps.filter((s) => s.exists).map((s) => [s.id, s.data() as ReportOrderDoc]));
   const customer = customerOf(account, null);
 
   const invoices: AdminInvoice[] = [];
   for (const t of billed) {
-    const sub = subs.get(t.data.subscriptionId);
-    if (!sub || sub.source === 'admin_grant') continue; // grants are never invoiced
+    const source = sourceOf(t.data, subs, orders);
+    if (!source) continue; // admin grants (and unknown subscriptions) are never invoiced
     const invoiceNumber = t.data.invoiceNumber ?? (await assignInvoiceNumber(t.id));
     if (!invoiceNumber) continue;
-    invoices.push(buildInvoice(t.id, { ...t.data, invoiceNumber }, sub, customer));
+    invoices.push(buildInvoice(t.id, { ...t.data, invoiceNumber }, source, customer));
   }
   return invoices.reverse();
 }
+
+const sourceOf = (
+  t: TransactionDoc,
+  subs: Map<string, SubscriptionDoc>,
+  orders: Map<string, ReportOrderDoc>,
+): InvoiceSource | null => {
+  if (t.kind === 'report') return { kind: 'report', reportType: (t.razorpayOrderId && orders.get(t.razorpayOrderId)?.reportType) || null };
+  const sub = t.subscriptionId ? subs.get(t.subscriptionId) : undefined;
+  return sub && sub.source !== 'admin_grant' ? { kind: 'subscription', sub } : null;
+};
 
 /** One invoice by payment id (admin). `null` when that payment is not billed (failed, unpaid, unknown). */
 export async function getInvoice(paymentId: string): Promise<AdminInvoice | null> {
   const payment = (await refs.transactions().doc(paymentId).get()).data();
   if (!payment || !isInvoiceable(payment, true)) return null;
-  const [sub, user] = await Promise.all([
-    refs.subscriptions().doc(payment.subscriptionId).get().then((s) => s.data()),
+  const [sub, order, user] = await Promise.all([
+    payment.subscriptionId ? refs.subscriptions().doc(payment.subscriptionId).get().then((s) => s.data()) : undefined,
+    payment.kind === 'report' && payment.razorpayOrderId ? refs.reportOrders().doc(payment.razorpayOrderId).get().then((s) => s.data()) : undefined,
     accountOf(payment.userId),
   ]);
-  if (!sub || sub.source === 'admin_grant') return null;
+  const source = sourceOf(
+    payment,
+    new Map(sub && payment.subscriptionId ? [[payment.subscriptionId, sub]] : []),
+    new Map(order && payment.razorpayOrderId ? [[payment.razorpayOrderId, order]] : []),
+  );
+  if (!source) return null;
   const invoiceNumber = payment.invoiceNumber ?? (await assignInvoiceNumber(paymentId));
   if (!invoiceNumber) return null;
-  return buildInvoice(paymentId, { ...payment, invoiceNumber }, sub, customerOf(user, null));
+  return buildInvoice(paymentId, { ...payment, invoiceNumber }, source, customerOf(user, null));
 }
 
 /** The user-facing shape (no refund fields). */

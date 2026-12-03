@@ -2,7 +2,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 
 import { refs } from '../../db/firestore';
 import { DAY_MS } from '../../db/schema';
-import { planNames, subscriptionRow, transactionRow, userNames, userRow } from './lists';
+import { planNames, planOf, subscriptionRow, transactionRow, userNames, userRow } from './lists';
 
 const LIMIT = 6;
 
@@ -47,7 +47,7 @@ export const getActivity = async () => {
     recentUsers: users.docs.map((d) => userRow(d.id, d.data())),
     recentPurchases: purchaseDocs.map((d) => subscriptionRow(d.id, d.data(), names.get(d.data().userId))),
     recentlyExpired: expiredRows,
-    latestPayments: payments.docs.map((d) => transactionRow(d.id, d.data(), names.get(d.data().userId), plans.get(d.data().planId))),
+    latestPayments: payments.docs.map((d) => transactionRow(d.id, d.data(), names.get(d.data().userId), planOf(plans, d.data().planId))),
     notifications: [
       ...failed.docs.map((d) => {
         const t = d.data();

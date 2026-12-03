@@ -1,3 +1,5 @@
+import type { PaidReportType, ReportType } from '@/lib/reports';
+
 /** Shapes returned by the admin API (backend/src/routes/admin.ts, services/admin/*). Instants are epoch ms. */
 
 export type SubscriptionStatus = 'none' | 'created' | 'authenticated' | 'active' | 'pending' | 'halted' | 'cancelled' | 'completed' | 'expired';
@@ -56,7 +58,7 @@ export type SubscriptionRow = {
   cancelAtPeriodEnd: boolean;
   cancelledAt: number | null;
   accessRevokedAt: number | null;
-  grant: { grantedBy: Actor; notes: string | null; grantedAt: number } | null;
+  grant: { grantedBy: Actor; notes: string | null; grantedAt: number; unlockedReportTypes?: PaidReportType[] } | null;
   adminAction: { type: 'cancel_renewal' | 'expire_now'; by: Actor; notes: string | null; performedAt: number } | null;
   razorpayCustomerId: string | null;
   createdAt: number;
@@ -72,15 +74,18 @@ export type TransactionRow = {
   userId: string;
   userName: string | null;
   userPhone: string | null;
-  subscriptionId: string;
-  planId: string;
+  /** null for a one-time report purchase. */
+  subscriptionId: string | null;
+  planId: string | null;
   planName: string | null;
+  /** Report purchases only. */
+  reportId: string | null;
   amountInPaise: number;
   refundedAmountInPaise: number;
   feeInPaise: number | null;
   currency: string;
   status: TransactionStatus;
-  kind: 'trial' | 'mandate_auth' | 'first_charge' | 'renewal';
+  kind: 'trial' | 'mandate_auth' | 'first_charge' | 'renewal' | 'report';
   method: string | null;
   gateway: 'razorpay';
   /** How the backend learned the payment settled: app polling (primary) or the Razorpay webhook (fallback). */
@@ -175,6 +180,12 @@ export type UserDetail = {
     numbers: { birth: number; lifePath: number; name: number } | null;
     updatedAt: number;
     reportCount: number;
+    /** Reports per type; `locked` = paid type not bought (opens with a grant that unlocks the type). */
+    reportsByType?: Partial<Record<ReportType, { total: number; locked: number }>>;
+    /** Paid report types unlocked by the current grant. */
+    unlockedReportTypes?: PaidReportType[];
+    /** The report type included in the user's plan (picked after About you; final). null = not picked yet. */
+    includedReport?: { type: ReportType; source: 'user_pick' | 'checkout' | 'legacy'; chosenAt: number | null; reportId: string | null } | null;
     deletedByUser: { at: number; billingCancelled: number } | null;
   };
   currentSubscription: (SubscriptionRow & { events: SubscriptionEvent[] }) | null;
@@ -207,7 +218,10 @@ export type PricingPlan = {
   updatedBy: Actor | null;
 };
 
-export type Pricing = { plan: PricingPlan | null; history: PricingPlan[]; razorpayConfigured: boolean };
+/** One-time report purchase price (one price for every report type not included in the plan). updatedAt 0 = default, never saved. */
+export type ReportPricing = { priceInPaise: number; enabled: boolean; updatedAt: number; updatedBy: Actor | null };
+
+export type Pricing = { plan: PricingPlan | null; history: PricingPlan[]; razorpayConfigured: boolean; reportPricing: ReportPricing };
 
 export type SystemInfo = {
   environment: string;

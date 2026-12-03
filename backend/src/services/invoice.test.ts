@@ -5,6 +5,7 @@ import {
   computeGstBreakdown,
   cycleEnd,
   describeInvoice,
+  describeReportInvoice,
   formatInvoiceNumber,
   invoiceMonthKey,
   invoicePeriod,
@@ -104,4 +105,10 @@ test('template renders the dynamic values (and escapes user input)', () => {
   assert.match(html, /\+91 9876543210/);
   assert.match(html, /Aarav &lt;Sharma&gt;/);
   assert.doesNotMatch(html, /<Sharma>/);
+});
+
+test('report purchases are invoiced as one report, not a plan period', () => {
+  assert.equal(describeReportInvoice('compatibility'), 'Compatibility report · Ankveda');
+  assert.equal(describeReportInvoice(null), 'Numerology report · Ankveda');
+  assert.equal(isInvoiceable({ status: 'captured', amountInPaise: 29_900, kind: 'report' }), true);
 });

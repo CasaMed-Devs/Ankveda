@@ -95,7 +95,7 @@ export default function Chat() {
             </AppText>
           )
         }
-        // The list runs under the floating tab bar; the last card can still scroll fully above it.
+        // The list runs under the bottom tab bar; the last card can still scroll fully above it.
         contentContainerStyle={[styles.listContent, { paddingBottom: TAB_BAR_SPACE + insets.bottom + 16 }]}
         style={styles.list}
         showsVerticalScrollIndicator={false}

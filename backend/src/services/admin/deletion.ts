@@ -7,7 +7,7 @@
  *                       stopped (no keys, Razorpay error, a subscription made with the other environment's
  *                       keys) the job stops here and NOTHING is deleted — unless the admin retries with
  *                       `force`, which deletes anyway and records the subscription ids in the audit log.
- *   2. transactions   — delete the user's payment records (batched).
+ *   2. transactions   — delete the user's payment records and one-time report orders (batched).
  *   3. subscriptions  — recursiveDelete each subscription (removes its events subcollection too).
  *   4. userData       — recursiveDelete users/{id}: profile, reports, chatMessages, dailyGuidance.
  *                       (Firestore never deletes subcollections with their parent — recursiveDelete does.)
@@ -83,6 +83,14 @@ const runStep = async (userId: string, job: UserDeletionDoc, actor: AdminActor, 
       return;
     }
     case 'transactions': {
+      // One-time report orders (no money data beyond what the transactions hold).
+      for (;;) {
+        const orders = await refs.reportOrders().where('userId', '==', userId).limit(400).get();
+        if (orders.empty) break;
+        const batch = db.batch();
+        for (const d of orders.docs) batch.delete(d.ref);
+        await batch.commit();
+      }
       // Batches of 400; counts are saved after each batch so a retry keeps the totals.
       for (;;) {
         const snap = await refs.transactions().where('userId', '==', userId).limit(400).get();

@@ -42,6 +42,10 @@ export const chooseLoginAccount = (s: { mappedUserId: string | null; mappedExist
 export const usersRepo = {
   get: async (userId: string): Promise<UserDoc | null> => (await refs.user(userId).get()).data() ?? null,
 
+  /** The report the latest checkout was opened from (or null) — see UserDoc.checkoutReport. */
+  setCheckoutReport: (userId: string, checkoutReport: UserDoc['checkoutReport']) =>
+    refs.user(userId).set({ checkoutReport: checkoutReport ?? null, updatedAt: Date.now() }, { merge: true }),
+
   /**
    * Resolves (or creates) the account for a phone number at login — one transaction:
    *   1. phoneAccounts/{phone} → that account;
@@ -118,7 +122,12 @@ export const usersRepo = {
     refs.user(userId).set({ chatContext: { [profileId]: values }, updatedAt: Date.now() } as Partial<UserDoc>, { merge: true }),
 
   /** Only called from billing.syncSubscription (single writer of the entitlement cache). */
-  entitlementWrite: (entitlement: StoredEntitlement) => ({ entitlement, updatedAt: Date.now() }) as Partial<UserDoc>,
+  /**
+   * Use with set(…, { merge: true }). A merge keeps map keys that are not written, so unlockedReportTypes is
+   * always written ([] unless given) — report unlocks of an earlier grant never leak into the next subscription.
+   */
+  entitlementWrite: (entitlement: StoredEntitlement) =>
+    ({ entitlement: { ...entitlement, unlockedReportTypes: entitlement.unlockedReportTypes ?? [] }, updatedAt: Date.now() }) as Partial<UserDoc>,
 
   /**
    * Links a newly created subscription to the user (checkout opened, or admin grant) — written in the

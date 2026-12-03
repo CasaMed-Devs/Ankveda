@@ -6,20 +6,23 @@ import { describePlan } from '@/lib/plans';
 import type { Plan } from '@/lib/types';
 import { colors, fonts } from '@/theme/tokens';
 
-/** The selected-plan card ("5 day Trial · ₹49 · After that ₹499 / month"), fully driven by the backend plan. */
+/** A price card: "5 day Trial · ₹49 · After that ₹499 / month", or "One-time · ₹299 · This report only". */
+export const PriceCard = ({ title, price, note }: { title: string; price: string; note: string }) => (
+  <Card style={styles.card} accessibilityLabel={`${title}, ${price}. ${note}`}>
+    <View style={styles.row}>
+      <AppText style={styles.title}>{title}</AppText>
+      <AppText style={styles.price}>{price}</AppText>
+    </View>
+    <AppText variant="caption" color={colors.gold}>
+      {note}
+    </AppText>
+  </Card>
+);
+
+/** The selected-plan card, fully driven by the backend plan. */
 export const PlanCard = ({ plan }: { plan: Plan }) => {
   const copy = describePlan(plan);
-  return (
-    <Card style={styles.card} accessibilityLabel={`${copy.title}, ${copy.price}. ${copy.note}`}>
-      <View style={styles.row}>
-        <AppText style={styles.title}>{copy.title}</AppText>
-        <AppText style={styles.price}>{copy.price}</AppText>
-      </View>
-      <AppText variant="caption" color={colors.gold}>
-        {copy.note}
-      </AppText>
-    </Card>
-  );
+  return <PriceCard title={copy.title} price={copy.price} note={copy.note} />;
 };
 
 const styles = StyleSheet.create({

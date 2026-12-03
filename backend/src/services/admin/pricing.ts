@@ -19,6 +19,7 @@ import { HttpError } from '../../lib/http';
 import { SCHEMA_VERSION, type AdminActor, type PlanDoc } from '../../types';
 import { effectiveTerms } from '../billingRules';
 import { createRazorpayPlan, razorpayConfigured } from '../razorpay';
+import { getReportPricing } from '../reportPricing';
 import { audit } from './audit';
 
 export type PriceChange =
@@ -67,11 +68,17 @@ const planView = (p: PlanWithId) => ({
 });
 
 export const getPricing = async () => {
-  const [featured, all] = await Promise.all([currentFeatured(), refs.plans().orderBy('createdAt', 'desc').limit(50).get()]);
+  const [featured, all, report] = await Promise.all([
+    currentFeatured(),
+    refs.plans().orderBy('createdAt', 'desc').limit(50).get(),
+    getReportPricing(),
+  ]);
   return {
     plan: featured ? planView(featured) : null,
     history: all.docs.map((d) => planView({ id: d.id, ...d.data() })),
     razorpayConfigured: razorpayConfigured(),
+    /** One-time report purchase (updatedAt 0 = never saved, showing the default). */
+    reportPricing: { priceInPaise: report.priceInPaise, enabled: report.enabled, updatedAt: report.updatedAt, updatedBy: report.updatedBy },
   };
 };
 

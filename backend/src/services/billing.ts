@@ -14,7 +14,10 @@ import {
   type RazorpayPaymentLike,
   type RazorpaySubscriptionLike,
 } from './billingRules';
+import { isPremiumUser } from './entitlement';
+import { includedTypeOf, includedTypeOnActivation } from './includedReport';
 import { issueInvoiceIfPaid } from './invoice';
+import { startIncludedReports } from './pendingReports';
 import { subscriptionIdForInvoice } from './razorpay';
 
 export type RazorpaySubscriptionEntity = RazorpaySubscriptionLike & { notes?: unknown };
@@ -27,8 +30,22 @@ type SyncSource = { event: string; razorpayEventId?: string | null };
  * users/{userId}.entitlement — all in one Firestore transaction. Idempotent.
  */
 export const syncSubscription = async (entity: RazorpaySubscriptionEntity, source: SyncSource) => {
+  const { user, userId, gainedAccess, checkoutReportId } = await syncSubscriptionTx(entity, source);
+  // Access just started (trial bought, re-subscribed, …): generate the user's waiting reports of their
+  // included type — the report the trial was bought from first, else the one picked after "About you".
+  if (gainedAccess && userId) await startIncludedReports(userId, checkoutReportId);
+  return user;
+};
+
+const syncSubscriptionTx = async (entity: RazorpaySubscriptionEntity, source: SyncSource) => {
   const subRef = refs.subscriptions().doc(entity.id);
-  return db.runTransaction(async (tx) => {
+  let userId: string | null = null;
+  let gainedAccess = false;
+  let checkoutReportId: string | null = null;
+  const user = await db.runTransaction(async (tx) => {
+    userId = null;
+    gainedAccess = false;
+    checkoutReportId = null;
     const stored = (await tx.get(subRef)).data();
     if (!stored) {
       logger.warn('Razorpay subscription not created through Ankveda checkout', { id: entity.id, event: source.event });
@@ -43,6 +60,11 @@ export const syncSubscription = async (entity: RazorpaySubscriptionEntity, sourc
       logger.info('Ignoring out-of-order subscription update', { id: entity.id, event: source.event, stored: stored.status, incoming: entity.status });
       return user;
     }
+
+    // The report this checkout was bought from (POST /subscriptions with reportId). Read now — every read
+    // must come before the writes below.
+    const checkout = user.checkoutReport?.subscriptionId === entity.id ? user.checkoutReport : null;
+    const checkoutReportExists = checkout ? (await tx.get(refs.reports(stored.userId).doc(checkout.reportId))).exists : false;
 
     const state = subscriptionStateFromRazorpay(entity);
     const now = Date.now();
@@ -97,6 +119,19 @@ export const syncSubscription = async (entity: RazorpaySubscriptionEntity, sourc
       ...(trialStarted ? { trialUsedAt: nextSub.subscriptionActivatedAt, updatedAt: now } : {}),
     };
 
+    // First access, bought from a report: that report's type becomes the included one (replacing the
+    // onboarding pick) unless the account paid before — then the type is frozen. Decided once, here.
+    if (checkout && !isPremiumUser(user) && isPremiumUser({ ...user, ...userPatch } as UserDoc)) {
+      const included = checkoutReportExists ? includedTypeOnActivation(user, checkout, now) : null;
+      if (included) {
+        userPatch.includedReport = included;
+        logger.info('Included report set by checkout', { userId: stored.userId, type: included.type, from: includedTypeOf(user) });
+      }
+      userPatch.checkoutReport = null;
+      userPatch.updatedAt = now;
+      checkoutReportId = checkoutReportExists ? checkout.reportId : null;
+    }
+
     if (takesOverFrom) {
       const oldRef = refs.subscriptions().doc(takesOverFrom);
       const old = (await tx.get(oldRef)).data();
@@ -124,8 +159,12 @@ export const syncSubscription = async (entity: RazorpaySubscriptionEntity, sourc
       });
     }
     if (Object.keys(userPatch).length) tx.set(userRef, userPatch, { merge: true });
-    return { ...user, ...userPatch } as UserDoc;
+    const next = { ...user, ...userPatch } as UserDoc;
+    userId = stored.userId;
+    gainedAccess = !isPremiumUser(user) && isPremiumUser(next);
+    return next;
   });
+  return { user, userId: userId as string | null, gainedAccess, checkoutReportId: checkoutReportId as string | null };
 };
 
 /** Marks the current subscription as cancelling at period end (after Razorpay confirms). */

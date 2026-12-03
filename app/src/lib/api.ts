@@ -14,7 +14,9 @@ import type {
   Invoice,
   Plan,
   Report,
+  ReportCheckoutSession,
   ReportInput,
+  ReportPricing,
   ReportType,
   User,
 } from '@/lib/types';
@@ -82,8 +84,11 @@ export const api = {
     appVersion?: string;
     clientTime?: number;
   }) => request<{ ok: true; duplicate: boolean }>('POST', '/analytics/events', payload),
-  featuredPlan: () => request<{ plan: Plan | null }>('GET', '/plans/featured'),
-  createSubscription: (planId: string) => request<CheckoutSession>('POST', '/subscriptions', { planId }),
+  /** The paywall plan and the one-time price of reports not included in it. */
+  featuredPlan: () => request<{ plan: Plan | null; reportPricing?: ReportPricing }>('GET', '/plans/featured'),
+  /** `reportId`: the report this trial is bought from — on the first purchase its type becomes the included one. */
+  createSubscription: (planId: string, reportId?: string) =>
+    request<CheckoutSession>('POST', '/subscriptions', { planId, ...(reportId ? { reportId } : {}) }),
   verifySubscription: (payload: { paymentId: string; subscriptionId: string; signature: string }) =>
     request<{ state: CheckoutState; user: User }>('POST', '/subscriptions/verify', payload),
   /** Polls the checkout live from Razorpay (the webhook is only the fallback). */
@@ -95,11 +100,22 @@ export const api = {
   restorePurchases: () => request<{ user: User; restored: boolean }>('POST', '/subscriptions/restore'),
   cancelSubscription: () => request<{ user: User }>('POST', '/subscriptions/cancel'),
 
-  createReport: (type: ReportType, input: ReportInput) => request<{ report: Report }>('POST', '/reports', { type, input }),
+  /** `pick`: the "pick your report" step — this type becomes the one included in the plan (final). */
+  createReport: (type: ReportType, input: ReportInput, pick?: boolean) =>
+    request<{ report: Report; user?: User }>('POST', '/reports', { type, input, ...(pick ? { pick: true } : {}) }),
   reports: () => request<{ reports: Report[] }>('GET', '/reports'),
   report: (id: string) => request<{ report: Report }>('GET', `/reports/${id}`),
   generateReport: (id: string) => request<{ report: Report }>('POST', `/reports/${id}/generate`),
   saveReport: (id: string, saved: boolean) => request<{ report: Report }>('POST', `/reports/${id}/save`, { saved }),
+  /** One-time purchase of one report (subscribers only). */
+  createReportOrder: (id: string) => request<ReportCheckoutSession>('POST', `/reports/${id}/purchase`),
+  verifyReportOrder: (id: string, payload: { orderId: string; paymentId: string; signature: string }) =>
+    request<{ state: CheckoutState; report: Report }>('POST', `/reports/${id}/purchase/verify`, payload),
+  reportOrderStatus: (id: string, orderId: string, paymentId?: string | null) =>
+    request<{ state: CheckoutState; report: Report }>(
+      'GET',
+      `/reports/${id}/purchase/status?orderId=${encodeURIComponent(orderId)}${paymentId ? `&paymentId=${encodeURIComponent(paymentId)}` : ''}`,
+    ),
 
   invoices: () => request<{ invoices: Invoice[] }>('GET', '/invoices'),
 

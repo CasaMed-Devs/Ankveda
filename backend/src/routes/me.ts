@@ -43,7 +43,7 @@ meRouter.put(
       z.object({
         fullName: nameSchema.optional(),
         dob: dobSchema.optional(),
-        birthTime: z.string().regex(/^([01]d|2[0-3]):[0-5]d$/, 'Use HH:MM for the birth time.').optional(),
+        birthTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM for the birth time.').optional(),
         birthPlace: z.string().trim().min(2, 'Enter your birth place.').max(80).optional(),
       }),
       req.body,

@@ -9,7 +9,7 @@ import { Screen } from '@/components/Screen';
 import { toast } from '@/components/Toast';
 import { ApiError } from '@/lib/api';
 import { goHome, goReports } from '@/lib/navigation';
-import { useEntitlement, useReport, useSaveReport } from '@/lib/queries';
+import { useReport, useSaveReport } from '@/lib/queries';
 import { getReportType } from '@/lib/report-types';
 import { colors, fonts } from '@/theme/tokens';
 
@@ -21,7 +21,6 @@ export default function ReportResult() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const report = useReport(id);
   const save = useSaveReport();
-  const { isPremium } = useEntitlement();
   const data = report.data;
 
   if (report.isLoading) {
@@ -42,8 +41,10 @@ export default function ReportResult() {
     );
   }
 
+  // The server decides who can read it: no plan → preview; not bought → one-time unlock; else by generation state.
+  if (data.access === 'subscription_required') return <Redirect href={`/report/${id}/preview`} />;
+  if (data.access === 'purchase_required' || data.status === 'locked') return <Redirect href={`/report/${id}/unlock`} />;
   if (data.status === 'processing' || data.status === 'failed') return <Redirect href={`/report/${id}/processing`} />;
-  if (data.status === 'locked') return <Redirect href={isPremium ? `/report/${id}/unlock` : `/report/${id}/preview`} />;
   if (!data.content) return null;
 
   const config = getReportType(data.type);

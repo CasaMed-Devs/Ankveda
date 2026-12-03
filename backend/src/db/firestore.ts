@@ -16,6 +16,8 @@ import type {
   OtpChallengeDoc,
   PlanDoc,
   ReportDoc,
+  ReportOrderDoc,
+  ReportPricingDoc,
   SubscriptionDoc,
   SubscriptionEventDoc,
   TransactionDoc,
@@ -69,6 +71,8 @@ export const refs = {
   subscriptionEvents: (subscriptionId: string) =>
     refs.subscriptions().doc(subscriptionId).collection('events').withConverter(converter<SubscriptionEventDoc>()),
   transactions: () => db.collection('transactions').withConverter(converter<TransactionDoc>()),
+  reportOrders: () => db.collection('reportOrders').withConverter(converter<ReportOrderDoc>()),
+  reportPricing: () => db.collection('appConfig').doc('reportPricing').withConverter(converter<ReportPricingDoc>()),
   otpChallenges: () => db.collection('otpChallenges').withConverter(converter<OtpChallengeDoc>()),
   webhookEvents: () => db.collection('webhookEvents').withConverter(converter<WebhookEventDoc>()),
   adminAuditLog: () => db.collection('adminAuditLog').withConverter(converter<AuditLogDoc>()),

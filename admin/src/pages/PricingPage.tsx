@@ -1,4 +1,4 @@
-import { Eye, FileClock, RotateCcw, Save, Sparkles, Tags } from 'lucide-react';
+import { Eye, FileClock, FileText, RotateCcw, Save, Sparkles, Tags } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { PageIntro } from '@/components/layout/Page';
@@ -12,8 +12,8 @@ import { Modal, useToast } from '@/components/ui/Overlay';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { date, dateTime, periodLabel, relative, rupees } from '@/lib/format';
-import { usePricing, useSavePricing, type PricingBody } from '@/lib/queries';
-import type { PricingPlan } from '@/lib/types';
+import { usePricing, useSavePricing, useSaveReportPricing, type PricingBody } from '@/lib/queries';
+import type { PricingPlan, ReportPricing } from '@/lib/types';
 
 type Form = {
   name: string;
@@ -50,7 +50,7 @@ const describe = (f: { name: string; priceInPaise: number; period: string; inter
 };
 
 /** A phone-sized rendering of the app paywall card, in the app's maroon & gold. */
-const PaywallPreview = ({ form, period, interval }: { form: Form; period: string; interval: number }) => {
+const PaywallPreview = ({ form, period, interval, report }: { form: Form; period: string; interval: number; report: ReportPricing | null }) => {
   const price = paise(form.monthlyPrice || '0');
   const trialOn = form.trialEnabled && Number(form.trialDays) > 0;
   const copy = describe({
@@ -64,7 +64,9 @@ const PaywallPreview = ({ form, period, interval }: { form: Form; period: string
   return (
     <div className="mx-auto w-full max-w-[300px] rounded-[28px] border-[6px] border-navy-900 dark:border-black bg-gradient-to-b from-[#300810] to-[#5b1022] p-5 text-[#fff5e4] shadow-[var(--shadow-pop)]">
       <p className="text-center font-display text-[13px] tracking-[0.25em] text-[#e9c783] uppercase">Ankveda Premium</p>
-      <p className="mt-2 text-center font-display text-2xl leading-tight">Unlock every reading</p>
+      <p className="mt-2 text-center font-display text-2xl leading-tight">Go deeper. Live more aligned.</p>
+      <p className="mt-2 text-center text-[11px] text-[#d7b9b6]">Astrologer chat · Daily guidance · Unlimited name numerology</p>
+      {report?.enabled && <p className="mt-1 text-center text-[11px] text-[#e9c783]">Other reports {rupees(report.priceInPaise)} each</p>}
       {form.monthlyPlanEnabled ? (
         <>
           <div className="mt-5 rounded-[18px] border border-[#9b6145] bg-[#601528] p-4">
@@ -259,6 +261,8 @@ export const PricingPage = () => {
             )}
           </Section>
 
+          <ReportPricingSection current={pricing.data?.reportPricing ?? null} />
+
           <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 px-5 py-3 shadow-[var(--shadow-pop)] backdrop-blur">
             <p className="text-[12px] text-ink-3">
               {plan ? (
@@ -285,7 +289,7 @@ export const PricingPage = () => {
             <p className="mb-4 flex items-center gap-2 text-[13px] font-semibold text-ink">
               <Sparkles className="size-4 text-gold-600 dark:text-gold-300" /> Paywall preview
             </p>
-            <PaywallPreview form={form} period={plan?.period ?? 'monthly'} interval={plan?.interval ?? 1} />
+            <PaywallPreview form={form} period={plan?.period ?? 'monthly'} interval={plan?.interval ?? 1} report={pricing.data?.reportPricing ?? null} />
             <p className="mt-4 text-center text-[12px] text-ink-3">{dirty ? 'Unsaved changes — this is how the paywall will look.' : 'This is what the app shows now.'}</p>
           </Card>
         </aside>
@@ -320,5 +324,81 @@ export const PricingPage = () => {
         {save.error && <InlineAlert tone="danger" className="mt-4">{errorMessage(save.error)}</InlineAlert>}
       </Modal>
     </>
+  );
+};
+
+/**
+ * One-time report purchase — one price for every report type not included in the plan (Phone, Birth date,
+ * Compatibility, Career, Future, Car). Saved separately from the plan: no Razorpay plan is involved (each
+ * purchase is a Razorpay order created at checkout), and a change applies to new checkouts only.
+ */
+const ReportPricingSection = ({ current }: { current: ReportPricing | null }) => {
+  const save = useSaveReportPricing();
+  const toast = useToast();
+  const initial = useMemo(() => ({ price: current ? String(current.priceInPaise / 100) : '299', enabled: current?.enabled ?? true }), [current]);
+  const [form, setForm] = useState(initial);
+  useEffect(() => setForm(initial), [initial]);
+
+  const price = Number(form.price);
+  const error = !(Number.isFinite(price) && price >= 1 && price <= 100000) ? 'Enter ₹1 – ₹1,00,000.' : null;
+  const dirty = form.price !== initial.price || form.enabled !== initial.enabled;
+  const neverSaved = !current || current.updatedAt === 0;
+
+  const submit = () =>
+    save.mutate(
+      { expectedUpdatedAt: current?.updatedAt ?? 0, priceInPaise: paise(form.price), enabled: form.enabled },
+      {
+        onSuccess: () => toast.success('Report price saved', 'New report checkouts use it immediately.'),
+        onError: (e) => toast.error('Could not save the report price', errorMessage(e)),
+      },
+    );
+
+  return (
+    <Section
+      title="One-time report purchase"
+      description="Phone, Birth date, Compatibility, Career, Future and Car reports. Subscribers pay this once per report. Name reports, daily guidance and chat are included in the plan."
+      badge={form.enabled ? <Badge tone="success">Enabled</Badge> : <Badge tone="warning">Disabled</Badge>}
+    >
+      <Switch
+        checked={form.enabled}
+        onChange={(v) => setForm((f) => ({ ...f, enabled: v }))}
+        label="Allow report purchases"
+        description="When off, paid reports show “Coming soon”. Reports already bought stay open while the user's plan is active."
+      />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="Price per report (₹)" htmlFor="report-price" error={error} hint="Applies to new checkouts only — an open checkout keeps its price.">
+          <Input
+            id="report-price"
+            type="number"
+            min={1}
+            step="1"
+            leading="₹"
+            value={form.price}
+            onChange={(e) => setForm((f) => ({ ...f, price: e.target.value }))}
+            aria-invalid={!!error}
+          />
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+        <p className="flex items-center gap-1.5 text-[12px] text-ink-3">
+          <FileText className="size-3.5" />
+          {neverSaved ? (
+            'Default price — not saved yet.'
+          ) : (
+            <>
+              Last updated {dateTime(current.updatedAt)} by <strong className="text-ink-2">{current.updatedBy?.email ?? 'an admin'}</strong>
+            </>
+          )}
+        </p>
+        <div className="flex gap-2">
+          <Button icon={RotateCcw} onClick={() => setForm(initial)} disabled={!dirty || save.isPending}>
+            Reset
+          </Button>
+          <Button variant="primary" icon={Save} disabled={(!dirty && !neverSaved) || !!error} loading={save.isPending} onClick={submit}>
+            Save report price
+          </Button>
+        </div>
+      </div>
+    </Section>
   );
 };

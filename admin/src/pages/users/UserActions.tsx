@@ -1,16 +1,17 @@
-import { Ban, CalendarDays, CircleCheck, Gift, Trash } from 'lucide-react';
+import { Ban, CalendarDays, Check, CircleCheck, FileLock2, Gift, Trash } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { DescList } from '@/components/layout/Page';
 import { AccessBadge, SourceBadge, SubStatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { InlineAlert } from '@/components/ui/Feedback';
-import { Field, Input, Select, Textarea } from '@/components/ui/Form';
+import { Field, Input, Select, Switch, Textarea } from '@/components/ui/Form';
 import { Modal, useToast } from '@/components/ui/Overlay';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { addDays, date, istKey, phone, rupees } from '@/lib/format';
-import { useDeleteUser, useExpire, useGrant, usePlans } from '@/lib/queries';
+import { useDeleteUser, useExpire, useGrant, usePlans, usePricing, useUserDetail } from '@/lib/queries';
+import { PAID_REPORT_TYPES, type PaidReportType } from '@/lib/reports';
 import type { AccessBucket, Source, SubscriptionStatus } from '@/lib/types';
 
 export type ActionUser = { id: string; name: string | null; phone: string; access: AccessBucket };
@@ -47,6 +48,8 @@ export const GrantModal = ({ user, open, onClose }: { user: ActionUser; open: bo
   const [startDate, setStartDate] = useState(today);
   const [expiryDate, setExpiryDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [unlockReports, setUnlockReports] = useState(false);
+  const [unlocked, setUnlocked] = useState<PaidReportType[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -55,6 +58,8 @@ export const GrantModal = ({ user, open, onClose }: { user: ActionUser; open: bo
     setExpiryDate('');
     setNotes('');
     setDuration('30');
+    setUnlockReports(false);
+    setUnlocked([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => {
@@ -85,10 +90,15 @@ export const GrantModal = ({ user, open, onClose }: { user: ActionUser; open: bo
         startDate,
         ...(expiryDate ? { expiryDate } : { durationDays: days }),
         notes: notes.trim() || undefined,
+        unlockedReportTypes: unlockReports ? unlocked : [],
       },
       {
         onSuccess: () => {
-          toast.success('Subscription granted', `${user.name ?? phone(user.phone)} has complimentary access until ${date(Date.parse(`${effectiveExpiry}T23:59:59+05:30`))}.`);
+          const reports = unlockReports && unlocked.length ? ` ${unlocked.length} paid report type${unlocked.length === 1 ? '' : 's'} unlocked.` : '';
+          toast.success(
+            'Subscription granted',
+            `${user.name ?? phone(user.phone)} has complimentary access until ${date(Date.parse(`${effectiveExpiry}T23:59:59+05:30`))}.${reports}`,
+          );
           onClose();
         },
       },
@@ -156,6 +166,16 @@ export const GrantModal = ({ user, open, onClose }: { user: ActionUser; open: bo
         <Field label="Expiry date" optional htmlFor="grant-expiry" hint="Overrides the duration. Access lasts until the end of this day (IST).">
           <Input id="grant-expiry" type="date" min={today} value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
         </Field>
+        <ReportUnlocks
+          userId={open ? user.id : null}
+          enabled={unlockReports}
+          onEnabledChange={(on) => {
+            setUnlockReports(on);
+            if (on && unlocked.length === 0) setUnlocked(PAID_REPORT_TYPES.map((r) => r.type));
+          }}
+          selected={unlocked}
+          onSelectedChange={setUnlocked}
+        />
         <Field label="Admin notes" optional htmlFor="grant-notes" hint="Why this grant was given (saved in the audit log).">
           <Textarea id="grant-notes" maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Compensation for support ticket #1234" />
         </Field>
@@ -164,11 +184,141 @@ export const GrantModal = ({ user, open, onClose }: { user: ActionUser; open: bo
           <span>
             Access {startDate === today ? 'from now' : `from ${date(Date.parse(`${startDate}T00:00:00+05:30`))}`} until{' '}
             <strong>{effectiveExpiry ? date(Date.parse(`${effectiveExpiry}T00:00:00+05:30`)) : '—'}</strong> · Manual grant · ₹0 charged
+            {unlockReports && unlocked.length > 0 && (
+              <>
+                {' · '}
+                <strong>{unlocked.length === PAID_REPORT_TYPES.length ? 'all reports' : `${unlocked.length} report type${unlocked.length === 1 ? '' : 's'}`}</strong> unlocked
+              </>
+            )}
           </span>
         </div>
         {(validationError || grant.error) && <InlineAlert tone="danger">{validationError ?? errorMessage(grant.error)}</InlineAlert>}
       </div>
     </Modal>
+  );
+};
+
+/**
+ * "Unlock paid reports" in the grant form. Chat, daily guidance and Name reports always come with a grant;
+ * the six paid report types normally cost a one-time price each. Unlocked types open for the length of the
+ * grant: the user's existing locked reports of that type straight away, and new ones without paying.
+ */
+const ReportUnlocks = ({
+  userId,
+  enabled,
+  onEnabledChange,
+  selected,
+  onSelectedChange,
+}: {
+  userId: string | null;
+  enabled: boolean;
+  onEnabledChange: (on: boolean) => void;
+  selected: PaidReportType[];
+  onSelectedChange: (types: PaidReportType[]) => void;
+}) => {
+  const detail = useUserDetail(userId);
+  const pricing = usePricing();
+  const byType = detail.data?.user.reportsByType ?? {};
+  const price = pricing.data?.reportPricing ? rupees(pricing.data.reportPricing.priceInPaise) : null;
+  const all = selected.length === PAID_REPORT_TYPES.length;
+  // Keep the app's order whatever order the boxes are ticked in.
+  const toggle = (type: PaidReportType) =>
+    onSelectedChange(
+      selected.includes(type) ? selected.filter((t) => t !== type) : PAID_REPORT_TYPES.map((r) => r.type).filter((t) => t === type || selected.includes(t)),
+    );
+  const lockedTotal = PAID_REPORT_TYPES.reduce((n, r) => n + (byType[r.type]?.locked ?? 0), 0);
+
+  return (
+    <div className={cn('overflow-hidden rounded-xl border transition-colors', enabled ? 'border-violet-200 dark:border-violet-500/30' : 'border-line')}>
+      <div className="flex items-start gap-3 p-4">
+        <span
+          className={cn(
+            'grid size-9 shrink-0 place-items-center rounded-lg',
+            enabled ? 'bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300' : 'bg-surface-2 text-ink-3',
+          )}
+        >
+          <FileLock2 className="size-[18px]" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <Switch
+            checked={enabled}
+            onChange={onEnabledChange}
+            label="Unlock paid reports"
+            description={
+              <>
+                Chat, daily guidance and Name reports are always included. Also unlock reports that normally cost {price ?? 'a one-time price'} each, for
+                as long as this grant lasts.
+                {lockedTotal > 0 && (
+                  <span className="mt-1 block font-medium text-ink-2">
+                    This user has {lockedTotal} locked report{lockedTotal === 1 ? '' : 's'}.
+                  </span>
+                )}
+              </>
+            }
+          />
+        </div>
+      </div>
+
+      {enabled && (
+        <div className="border-t border-violet-200 bg-violet-50/50 p-4 dark:border-violet-500/25 dark:bg-violet-500/5">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <p className="text-[12px] font-semibold text-ink-2">
+              {selected.length} of {PAID_REPORT_TYPES.length} report types selected
+            </p>
+            <button
+              type="button"
+              onClick={() => onSelectedChange(all ? [] : PAID_REPORT_TYPES.map((r) => r.type))}
+              className="text-[12px] font-semibold text-violet-700 hover:underline dark:text-violet-300"
+            >
+              {all ? 'Clear all' : 'Select all'}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {PAID_REPORT_TYPES.map(({ type, label, icon: Icon }) => {
+              const checked = selected.includes(type);
+              const stats = byType[type];
+              const caption = detail.isLoading
+                ? 'Checking reports…'
+                : stats?.locked
+                  ? `${stats.locked} locked report${stats.locked === 1 ? '' : 's'} will open`
+                  : stats?.total
+                    ? 'All bought already'
+                    : 'No reports yet';
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  onClick={() => toggle(type)}
+                  className={cn(
+                    'flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors',
+                    checked ? 'border-violet-300 bg-surface shadow-sm dark:border-violet-500/40' : 'border-line bg-surface/60 hover:border-line-strong',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'grid size-5 shrink-0 place-items-center rounded-md border transition-colors',
+                      checked ? 'border-violet-600 bg-violet-600 text-white' : 'border-line-strong bg-surface',
+                    )}
+                  >
+                    {checked && <Check className="size-3.5" strokeWidth={3} />}
+                  </span>
+                  <Icon className={cn('size-4 shrink-0', checked ? 'text-violet-600 dark:text-violet-300' : 'text-ink-3')} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-ink">{label}</span>
+                    <span className={cn('block truncate text-[11px]', stats?.locked ? 'text-violet-700 dark:text-violet-300' : 'text-ink-3')}>{caption}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {selected.length === 0 && (
+            <p className="mt-3 text-[12px] text-amber-700 dark:text-amber-300">No report types selected, so nothing extra will be unlocked.</p>
+          )}
+        </div>
+      )}
+    </div>
   );
 };
 

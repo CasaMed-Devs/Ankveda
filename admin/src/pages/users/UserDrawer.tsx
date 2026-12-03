@@ -13,6 +13,7 @@ import { auditLabel, AuditDetails } from '@/pages/ActivityPage';
 import { date, dateTime, phone, relative, rupees } from '@/lib/format';
 import { useUserDetail } from '@/lib/queries';
 import type { SubscriptionRow, UserDetail } from '@/lib/types';
+import { PAID_REPORT_TYPES, reportTypeLabel } from '@/lib/reports';
 import { useUserActions } from './UserActions';
 
 const Section = ({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) => (
@@ -25,7 +26,7 @@ const Section = ({ title, children, action }: { title: string; children: ReactNo
   </Card>
 );
 
-const KIND = { trial: 'Trial charge', mandate_auth: 'Autopay setup', first_charge: 'First charge', renewal: 'Renewal' } as const;
+const KIND = { trial: 'Trial charge', mandate_auth: 'Autopay setup', first_charge: 'First charge', renewal: 'Renewal', report: 'Report purchase' } as const;
 
 /** Trial and paid-period dates from what Razorpay reported (never guessed). */
 const subscriptionFacts = (s: SubscriptionRow) => {
@@ -63,6 +64,22 @@ const Provenance = ({ s }: { s: SubscriptionRow }) => (
           <strong>Manually granted</strong> by {s.grant.grantedBy.email ?? s.grant.grantedBy.uid} on {dateTime(s.grant.grantedAt)}. No payment was taken.
         </p>
         {s.grant.notes && <p className="mt-1 text-violet-800 dark:text-violet-300">“{s.grant.notes}”</p>}
+        <p className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="font-medium">Paid reports:</span>
+          {s.grant.unlockedReportTypes?.length ? (
+            s.grant.unlockedReportTypes.length === PAID_REPORT_TYPES.length ? (
+              <span className="rounded-md bg-violet-100 px-1.5 py-0.5 text-[12px] font-semibold dark:bg-violet-500/20">All unlocked</span>
+            ) : (
+              s.grant.unlockedReportTypes.map((t) => (
+                <span key={t} className="rounded-md bg-violet-100 px-1.5 py-0.5 text-[12px] font-semibold dark:bg-violet-500/20">
+                  {reportTypeLabel(t)}
+                </span>
+              ))
+            )
+          ) : (
+            <span>not unlocked (bought one at a time)</span>
+          )}
+        </p>
       </div>
     )}
     {s.adminAction && (
@@ -108,6 +125,18 @@ const OverviewTab = ({ d, onExpire }: { d: UserDetail; onExpire: () => void }) =
             { label: 'Account created', value: dateTime(u.createdAt) },
             { label: 'Last login', value: u.lastLoginAt ? `${dateTime(u.lastLoginAt)} (${relative(u.lastLoginAt)})` : '—' },
             { label: 'Reports', value: `${u.reportCount} report${u.reportCount === 1 ? '' : 's'}` },
+            {
+              label: 'Included report',
+              value: u.includedReport ? (
+                `${reportTypeLabel(u.includedReport.type)} · ${
+                  u.includedReport.source === 'legacy'
+                    ? 'legacy (subscribed before picking)'
+                    : `${u.includedReport.source === 'checkout' ? 'set by trial purchase' : 'picked'} ${u.includedReport.chosenAt ? dateTime(u.includedReport.chosenAt) : ''}`.trim()
+                }`
+              ) : (
+                <span className="text-ink-3 italic">Not picked yet</span>
+              ),
+            },
             ...(u.numbers ? [{ label: 'Numbers (birth · life path · name)', value: `${u.numbers.birth} · ${u.numbers.lifePath} · ${u.numbers.name}` }] : []),
           ]}
         />

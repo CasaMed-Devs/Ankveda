@@ -30,13 +30,15 @@ Code: types in `backend/src/types.ts`, typed refs in `backend/src/db/firestore.t
 | `users` | `u_` + 24 hex — random for accounts created now; `sha256("+91"+phone)[:24]` for older ones | **Active** accounts only: profile (name, DOB, derived numbers), entitlement cache, chat session | — |
 | `phoneAccounts` | phone (10 digits) | The phone number's **current** account (`userId`). Login resolves through it; removed when that account is deleted | `userId` → users |
 | `deletedAccounts` | user id | Snapshot of an account the user deleted from the app (`deletedAt`, `deletedBy`, `billingCancelled`). Its subcollections, subscriptions, payments and invoices stay in place under the same id | — |
-| `users/{id}/reports` | auto | One numerology report (input, status, generated content) | parent user; `userId` denormalised for collection-group queries |
+| `users/{id}/reports` | auto | One numerology report (input, status, generated content). `purchase {orderId, paymentId, amountInPaise, paidAt, revokedAt}` when bought (types not included in the plan); `pendingOrderId` = open checkout | parent user; `userId` denormalised for collection-group queries; `purchase.orderId` → reportOrders |
 | `users/{id}/chatMessages` | auto | Astrologer chat history | parent user |
 | `users/{id}/dailyGuidance` | `YYYY-MM-DD` (IST) | Daily lucky number, time, message (TTL 30 days) | parent user |
 | `plans` | auto | Paywall plans (price, period, trial) mirrored to Razorpay plans | — |
 | `subscriptions` | **Razorpay subscription id** | Subscription state, `planSnapshot` (terms at purchase), Razorpay plan/customer ids, paid/total cycles, next charge, `subscriptionActivatedAt` (when the user got the subscription, counting the trial — set when the ₹49 trial starts, or at the first charge for plans without a trial; set once) | `userId` → users, `planId` → plans |
 | `subscriptions/{id}/events` | auto | Append-only status history (`fromStatus → toStatus`, Razorpay event id) | parent subscription |
-| `transactions` | **Razorpay payment id** | Every payment attempt: trial ₹49, first charge, renewals, failures (with reason), refunds | `subscriptionId` → subscriptions, `userId`, `planId` |
+| `transactions` | **Razorpay payment id** | Every payment attempt: trial ₹49, first charge, renewals, report purchases (`kind: report`), failures (with reason), refunds | `subscriptionId` → subscriptions (null for reports), `userId`, `planId` (null for reports), `razorpayOrderId` → reportOrders, `reportId` |
+| `reportOrders` | **Razorpay order id** | One-time purchase of one report: price at checkout, `status` created / paid / failed / refunded / duplicate_refunded, payment id | `userId` → users, `reportId` → users/{userId}/reports |
+| `appConfig/reportPricing` | `reportPricing` | Price of one report purchase (`priceInPaise`, `enabled`, `updatedBy`). Missing = ₹299, enabled | — |
 | `counters` | `invoices_{YYYYMM}` (IST) | Last tax-invoice sequence issued that month (`lastNumber`) — never reset or reused | — |
 | `otpChallenges` | phone | Hashed login code, attempts (TTL) | — |
 | `webhookEvents` | Razorpay event id | Exactly-once webhook processing (TTL 30 days) | — |
@@ -88,6 +90,8 @@ users/{userId}.subscriptionIds[] ───────────►   ├─ p
 | `latestSubscriptionId` | The **most recent** subscription created for the user, paid or not. Written when checkout opens, so it is set even when Razorpay is closed without paying |
 | `subscriptionIds` | **Every** subscription of the user, oldest first (`arrayUnion`) — Razorpay checkouts and admin grants |
 | `trialUsedAt` | First time this account used the trial. Set ⇒ later purchases have no trial (once per account; a deleted account's number starts a new account and gets the trial again) |
+| `checkoutReport` | `{subscriptionId, reportId, type}` — the report the latest checkout was opened from (`POST /subscriptions` with `reportId`; null = Home / Profile / Chat). When that subscription gives the account its **first** access, `syncSubscription` makes this report's type the included one (`includedReport.source = 'checkout'`, replacing the onboarding pick) and clears it; accounts that paid before keep their type |
+| `includedReport` | `{type, source: 'user_pick' \| 'checkout' \| 'legacy', reportId, chosenAt}` — the report type included in the plan (unlimited reports of it while subscribed; every other type is a one-time purchase). Picked once on the "pick your report" screen after About you, written in the same transaction as that first report (`reportId`) — **final**. Missing = not picked: past subscribers (trialUsedAt, or an entitlement other than `created`) are treated as Name (`source: 'legacy'`, made explicit by `npm run reports:backfill-included`); everyone else is sent to the picker. When access starts (syncSubscription / admin grant), locked reports of this type are generated (newest 3) |
 
 All four are optional, so older documents stay valid. `npm run billing:backfill-links` (dry run; `-- --apply` to write) fills them in for existing users.
 
@@ -107,7 +111,9 @@ All four are optional, so older documents stay valid. `npm run billing:backfill-
 | Admin grants | `subscriptions/grant_…` (`source: admin_grant`) + history event + entitlement + audit entry. Refused while a paid Razorpay subscription has access |
 | Admin *Cancel future billing* | Razorpay cancel (cycle end; trials / retries immediately) first, then subscription + history + entitlement + audit. Access until the paid period ends |
 | Admin *Expire access immediately* | Razorpay cancel (immediately) if still billable, then `accessRevokedAt` + history + entitlement + audit. If Razorpay fails, nothing is written |
-| Admin deletes a user | Razorpay billing stopped first, then transactions, subscriptions (+ events), `users/{id}` with all subcollections, OTP record. Resumable (`userDeletions/{id}`) |
+| Admin deletes a user | Razorpay billing stopped first, then report orders, transactions, subscriptions (+ events), `users/{id}` with all subcollections, OTP record. Resumable (`userDeletions/{id}`) |
+| Report checkout (`POST /reports/:id/purchase`) | subscribers only; Razorpay order + `reportOrders/{order_…}` + `report.pendingOrderId` (an unpaid order at the current price is reused) |
+| Report payment (`/reports/:id/purchase/verify`, status polls, or webhook `payment.*` / `order.paid` / `refund.*`) | `settleReportOrder` (one transaction, idempotent): `transactions/{pay_…}` (`kind: report`), order → `paid`, `report.purchase` set and generation started if the user is subscribed. An authorised payment is captured first. A second payment for a report already bought is **refunded automatically** (`duplicate_refunded`). A full refund sets `purchase.revokedAt` (the report must be bought again) |
 
 Rules: webhook deliveries are processed once (`webhookEvents`), transaction statuses never move backwards when webhooks arrive out of order, and payments for subscriptions Ankveda did not create are ignored (the Razorpay account is shared with other apps).
 
@@ -143,6 +149,7 @@ One GST tax invoice per paid payment (`transactions/{pay_…}` with status captu
 
 - `subscriptions(userId ↑, createdAt ↓)`: restore purchases
 - `transactions(userId ↑, paymentCreatedAt ↓)` and `transactions(subscriptionId ↑, paymentCreatedAt ↓)`: billing history per user / per subscription
+- `transactions(kind ↑, paymentCreatedAt ↓)`: admin *Payments → Reports* filter
 - collection group `reports(status ↑, updatedAt ↑)`: admin and stuck-job queries
 - TTL on `otpChallenges.expireAt`, `webhookEvents.expireAt` and `dailyGuidance.expireAt`
 - Admin dashboard (cursor pagination always orders by one field + document id):

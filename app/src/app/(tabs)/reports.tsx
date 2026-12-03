@@ -8,17 +8,9 @@ import { Heading } from '@/components/Heading';
 import { Loader } from '@/components/Loader';
 import { Screen } from '@/components/Screen';
 import { useReports } from '@/lib/queries';
-import { reportStatusLine, reportTitle } from '@/lib/report-status';
+import { reportBadge, reportStatusLine, reportTitle } from '@/lib/report-status';
 import { REPORT_TYPES } from '@/lib/report-types';
-import type { Report } from '@/lib/types';
 import { colors } from '@/theme/tokens';
-
-const STATUS_BADGE: Record<Report['status'], string> = {
-  locked: 'Preview',
-  processing: 'Preparing',
-  complete: 'Ready',
-  failed: 'Retry',
-};
 
 /** 19 · Reports — the user's personal library. */
 export default function Reports() {
@@ -51,12 +43,12 @@ export default function Reports() {
                   <AppText variant="cardTitle" color={colors.gold} style={styles.featuredTitle}>
                     {reportTitle(featured)}
                   </AppText>
-                  <Badge label={STATUS_BADGE[featured.status]} />
+                  <Badge label={reportBadge(featured)} />
                 </View>
                 <AppText variant="bodyCream">{reportStatusLine(featured)}</AppText>
               </View>
               <AppText variant="small">
-                {featured.status === 'complete' ? 'Open your reading  →' : 'View preview or generation status  →'}
+                {featured.status === 'complete' && featured.access === 'open' ? 'Open your reading  →' : 'View preview or generation status  →'}
               </AppText>
             </Card>
             {others.map((report) => (

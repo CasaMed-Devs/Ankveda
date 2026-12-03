@@ -27,9 +27,18 @@ export type ReportContent = {
   basis: string;
 };
 
+/**
+ * Who can read the report right now (computed by the server on every read):
+ *  open                  — readable / can be generated
+ *  subscription_required — no active plan: every report is locked, bought ones too (they come back on subscribing)
+ *  purchase_required     — subscribed, but this type is a one-time purchase (only the user's includedReportType is included)
+ */
+export type ReportAccess = 'open' | 'subscription_required' | 'purchase_required';
+
 export type Report = {
   id: string;
   type: ReportType;
+  /** Generation state. `content` is only sent when access is 'open'. */
   status: ReportStatus;
   stage: ReportStage;
   input: ReportInput;
@@ -37,6 +46,24 @@ export type Report = {
   saved: boolean;
   createdAt: number;
   error?: string;
+  access: ReportAccess;
+  /** Bought with a one-time purchase (kept while the plan is inactive). */
+  purchased: boolean;
+  /** One-time price — only when access is 'purchase_required' and buying is switched on. */
+  priceInPaise?: number;
+};
+
+/** Price of one report that is not included in the plan (admin-editable). */
+export type ReportPricing = { priceInPaise: number; enabled: boolean };
+
+/** Razorpay Checkout for one report (Orders API). */
+export type ReportCheckoutSession = {
+  keyId: string;
+  orderId: string;
+  amountInPaise: number;
+  currency: 'INR';
+  description: string;
+  phone: string;
 };
 
 export type Entitlement = {
@@ -60,6 +87,16 @@ export type User = {
   entitlement: Entitlement;
   /** False once this account has used the trial (trial is once per account). Missing on older servers = true. */
   trialEligible?: boolean;
+  /**
+   * The report type included in the plan (unlimited reports of it), picked once after "About you" — final.
+   * null = not picked yet → the app shows "Pick your report". Missing (older server) = don't ask.
+   */
+  includedReportType?: ReportType | null;
+  /**
+   * True once the account has paid (trial, plan or grant): the included type is frozen. While false, buying the
+   * trial from a report makes THAT report's type the included one (it unlocks).
+   */
+  includedReportLocked?: boolean;
 };
 
 export type PlanPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -146,13 +183,13 @@ export type CheckoutSession = {
 export type CheckoutState = 'pending' | 'confirmed' | 'failed';
 
 /**
- * GST tax invoice for one trial or subscription payment — mirrors backend/src/services/invoice.ts
+ * GST tax invoice for one trial, subscription or report payment — mirrors backend/src/services/invoice.ts
  * (kept in sync by hand). Money in rupees; instants as ISO strings. Computed by the backend.
  */
 export type Invoice = {
   id: string;
   invoiceNumber: string;
-  type: 'trial' | 'monthly';
+  type: 'trial' | 'monthly' | 'report';
   description: string;
   status: 'paid';
   paymentId: string;

@@ -72,6 +72,7 @@ export default function RootLayout() {
           </Stack.Protected>
           <Stack.Protected guard={signedIn}>
             <Stack.Screen name="about-you" />
+            <Stack.Screen name="pick-report" />
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="paywall" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="report/choose" options={{ animation: 'slide_from_right' }} />

@@ -5,49 +5,13 @@ import { toast } from '@/components/Toast';
 import { analytics } from '@/lib/analytics';
 import { api, ApiError } from '@/lib/api';
 import { applyUser } from '@/lib/queries';
+import { CANCEL_CHECK_DELAYS_MS, checkoutFailure, loadRazorpay, POLL_DELAYS_MS, pollUntilSettled } from '@/lib/razorpayCheckout';
 import type { CheckoutState, Plan, User } from '@/lib/types';
 import { colors } from '@/theme/tokens';
 
-type RazorpayModule = typeof import('react-native-razorpay').default;
-
-// Loaded lazily: the native module is only present in a development/production build, not Expo Go.
-const loadRazorpay = (): RazorpayModule | null => {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- must stay lazy (native module may be absent)
-    return (require('react-native-razorpay') as { default: RazorpayModule }).default;
-  } catch {
-    return null;
-  }
-};
-
-// Razorpay Android: 0 = PAYMENT_CANCELED. Other codes (2 network, 3 invalid options…) are real errors.
-const USER_CANCELLED_CODES = new Set([0]);
-
-/** Delays between status polls (ms): ~60 s in total. The Razorpay webhook completes the purchase after that. */
-const POLL_DELAYS_MS = [2000, 2000, 3000, 3000, 5000, 5000, 5000, 5000, 10000, 10000, 10000];
-/** After a "cancelled" checkout only a quick check: UPI apps sometimes report cancel after paying. */
-const CANCEL_CHECK_DELAYS_MS = [1500];
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * Polls the backend (which fetches the checkout live from Razorpay) until it is confirmed or failed.
- * Network errors while polling are ignored: the next attempt, or the webhook, catches up.
- */
-const pollCheckout = async (subscriptionId: string, paymentId: string | null, delays: number[]) => {
-  let last: { state: CheckoutState; user: User } | null = null;
-  for (const delay of delays) {
-    await wait(delay);
-    try {
-      last = await api.subscriptionStatus(subscriptionId, paymentId);
-      applyUser(last.user);
-      if (last.state !== 'pending') return last;
-    } catch {
-      // keep polling
-    }
-  }
-  return last;
-};
+/** Polls the subscription checkout, refreshing the user (entitlement) after each answer. */
+const pollCheckout = (subscriptionId: string, paymentId: string | null, delays: number[]) =>
+  pollUntilSettled(() => api.subscriptionStatus(subscriptionId, paymentId), delays, (r) => applyUser(r.user));
 
 /**
  * Starts a Razorpay auto-renewing subscription for the given plan.
@@ -82,7 +46,8 @@ export const useSubscribe = () => {
     return !!user?.entitlement.active;
   };
 
-  const subscribe = async (plan: Plan): Promise<boolean> => {
+  /** `reportId`: the report the trial is bought from (its type becomes the included one on a first purchase). */
+  const subscribe = async (plan: Plan, reportId?: string): Promise<boolean> => {
     const Razorpay = loadRazorpay();
     if (!Razorpay) {
       appAlert({ title: 'Payments unavailable', message: 'Razorpay needs the Ankveda development build. It does not run inside Expo Go.' });
@@ -92,7 +57,7 @@ export const useSubscribe = () => {
     setBusy(true);
     let subscriptionId: string | null = null;
     try {
-      const session = await api.createSubscription(plan.id);
+      const session = await api.createSubscription(plan.id, reportId);
       subscriptionId = session.subscriptionId;
       analytics.logInitiatedCheckout({
         planId: plan.id,
@@ -126,15 +91,14 @@ export const useSubscribe = () => {
         appAlert({ title: 'Subscription', message: error.message });
         return false;
       }
-      const failure = error as { code?: number; description?: string };
-      const cancelled = USER_CANCELLED_CODES.has(failure.code ?? -1);
+      const { cancelled, description } = checkoutFailure(error);
       // Checkout reported an error or cancel, but the money may still have moved: ask before giving up.
       if (subscriptionId) {
         const outcome = await pollCheckout(subscriptionId, null, cancelled ? CANCEL_CHECK_DELAYS_MS : POLL_DELAYS_MS);
         if (outcome?.state === 'confirmed') return finish(outcome.user, 'confirmed', { plan, subscriptionId });
       }
       if (!cancelled) {
-        appAlert({ title: 'Payment not completed', message: failure.description ?? 'Your payment did not go through. Please try again.' });
+        appAlert({ title: 'Payment not completed', message: description ?? 'Your payment did not go through. Please try again.' });
       }
       return false;
     } finally {
