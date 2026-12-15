@@ -4,6 +4,7 @@ firestore-debug.log
 ui-debug.log
 .firebase/
 .vercel/
+store-assets/
 
 # Secrets — never commit
 .env
