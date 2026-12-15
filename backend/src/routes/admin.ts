@@ -30,6 +30,15 @@ import {
 } from '../services/admin/lists';
 import { pageSizeOf } from '../services/admin/paging';
 import { getPricing, updatePricing } from '../services/admin/pricing';
+import {
+  addOtpTestNumber,
+  getOtpProviderConfig,
+  getOtpStats,
+  listOtpDeliveryLogs,
+  listOtpProviderChanges,
+  removeOtpTestNumber,
+  setOtpProviders,
+} from '../services/admin/otpProvider';
 import { updateReportPricing } from '../services/reportPricing';
 import { getOverview, getSeries, rebuildSeries } from '../services/admin/stats';
 import { adminExpire, grantSubscription } from '../services/admin/subscriptionActions';
@@ -419,6 +428,29 @@ adminRouter.get(
     res.json(await metaEventSummary());
   }),
 );
+
+// ── OTP providers ────────────────────────────────────────────────────────────
+
+adminRouter.get('/admin/otp-provider', handle(async (_req, res) => res.json(await getOtpProviderConfig())));
+
+adminRouter.put(
+  '/admin/otp-provider',
+  handle(async (req, res) => res.json(await setOtpProviders(actorOf(req), (req.body ?? {}) as Record<string, unknown>))),
+);
+
+adminRouter.post(
+  '/admin/otp-provider/test-numbers',
+  handle(async (req, res) => res.json(await addOtpTestNumber(actorOf(req), (req.body as { phone?: unknown } | undefined)?.phone))),
+);
+
+adminRouter.delete(
+  '/admin/otp-provider/test-numbers/:phone',
+  handle(async (req, res) => res.json(await removeOtpTestNumber(actorOf(req), req.params.phone))),
+);
+
+adminRouter.get('/admin/otp-provider/stats', handle(async (req, res) => res.json(await getOtpStats(req.query.days))));
+adminRouter.get('/admin/otp-provider/logs', handle(async (req, res) => res.json(await listOtpDeliveryLogs(req.query.limit))));
+adminRouter.get('/admin/otp-provider/history', handle(async (_req, res) => res.json(await listOtpProviderChanges())));
 
 // ── Maintenance ──────────────────────────────────────────────────────────────
 

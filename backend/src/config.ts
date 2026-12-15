@@ -104,6 +104,25 @@ export const config = {
   get otpDailyLimit() {
     return Number(env('OTP_DAILY_LIMIT') ?? 8);
   },
+  /**
+   * CIL (cilsms.com) — the fallback SMS provider, same account as the Looksy app. Without CIL_UID /
+   * CIL_PWD the CIL step simply fails and the chain moves on. The template is the one shared with
+   * Looksy; override CIL_TEMPLATE_ID + CIL_MESSAGE ({app} = app name, {otp} = the code) for an app-specific DLT template.
+   */
+  get cil() {
+    const uid = env('CIL_UID');
+    const pwd = env('CIL_PWD');
+    if (!uid || !pwd) return null;
+    return {
+      uid,
+      pwd,
+      senderId: env('CIL_SENDER_ID') ?? 'HOTIPL',
+      templateId: env('CIL_TEMPLATE_ID') ?? '1277178489498162951',
+      // The app name is the DLT variable: "Your {app} App login OTP is {otp}, HouseofTech" ({app}, {otp} are filled in).
+      messageTemplate: env('CIL_MESSAGE') ?? 'Your {app} App login OTP is {otp}, HouseofTech',
+      appName: env('CIL_APP_NAME') ?? 'Ankveda',
+    };
+  },
   /** VoiceNSMS DLT SMS — see src/services/sms.ts for the URL template format. */
   get voicensms() {
     const apiKey = env('VOICENSMS_API_KEY');

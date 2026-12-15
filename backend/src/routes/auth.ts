@@ -12,7 +12,8 @@ import { handle, HttpError, parseBody } from '../lib/http';
 import { logger } from '../lib/logger';
 import { todayIst } from '../services/daily';
 import { publicUser } from '../services/entitlement';
-import { sendOtpSms, SmsDelayedError } from '../services/sms';
+import { deliverOtp } from '../services/otpProviders';
+import { SmsDelayedError } from '../services/sms';
 
 const CODE_TTL_MS = 5 * 60_000;
 const RESEND_AFTER_MS = 25_000;
@@ -38,7 +39,8 @@ export const authRouter = Router();
 authRouter.post(
   '/otp/request',
   handle(async (req, res) => {
-    const { phone } = parseBody(z.object({ phone: phoneSchema }), req.body);
+    // `resend`: the user tapped Resend — the SMS providers are tried in the opposite order.
+    const { phone, resend } = parseBody(z.object({ phone: phoneSchema, resend: z.boolean().optional() }), req.body);
     const now = Date.now();
     const today = todayIst();
     const { code, sendSms, showInApp } = chooseCode(phone);
@@ -66,9 +68,11 @@ authRouter.post(
     });
 
     let delayed = false;
+    // Set when no SMS provider could deliver ("default key"): the code goes back to the app.
+    let defaultKey = false;
     if (sendSms) {
       try {
-        await sendOtpSms(phone, code);
+        defaultKey = (await deliverOtp(phone, code, resend === true)) === 'default';
       } catch (error) {
         if (!(error instanceof SmsDelayedError)) {
           // Definitely not sent: restore the previous state so the user can retry right away.
@@ -81,7 +85,14 @@ authRouter.post(
     }
     logger.info('Login code issued', { mode: config.otpMode, phoneLast4: phone.slice(-4), sentToday: sentToday + 1, delayed });
 
-    res.json({ sent: true, ...(delayed ? { delayed: true } : {}), ...(showInApp ? { devCode: code } : {}) });
+    // `devCode` is what the app already shows as "Test mode · your code is …", so default-key mode works
+    // even on older builds (the user types it); newer builds see provider "default" and fill it in.
+    res.json({
+      sent: true,
+      ...(delayed ? { delayed: true } : {}),
+      ...(showInApp || defaultKey ? { devCode: code } : {}),
+      ...(defaultKey ? { provider: 'default' } : {}),
+    });
   }),
 );
 

@@ -22,6 +22,7 @@ const ACTIONS: Record<AuditAction, { label: string; tone: Tone }> = {
   'subscription.cancel_renewal': { label: 'Renewal cancelled', tone: 'warning' },
   'user.delete': { label: 'User deleted', tone: 'danger' },
   'maintenance.run': { label: 'Maintenance', tone: 'neutral' },
+  'otp_provider.update': { label: 'OTP provider changed', tone: 'info' },
 };
 
 export const auditLabel = (a: AuditAction) => ACTIONS[a]?.label ?? a;

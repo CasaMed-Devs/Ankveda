@@ -114,7 +114,8 @@ export type AuditAction =
   | 'subscription.expire'
   | 'subscription.cancel_renewal'
   | 'user.delete'
-  | 'maintenance.run';
+  | 'maintenance.run'
+  | 'otp_provider.update';
 
 export type AuditRow = {
   id: string;

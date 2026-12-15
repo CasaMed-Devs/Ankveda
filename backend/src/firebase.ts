@@ -20,6 +20,9 @@ const secrets = {
   astrologyKey: defineSecret('ASTROLOGY_API_KEY'),
   personaKey: defineSecret('PERSONA_API_KEY'),
   voicensmsKey: defineSecret('VOICENSMS_API_KEY'),
+  // CIL = fallback SMS provider for login codes (same account as the Looksy app).
+  cilUid: defineSecret('CIL_UID'),
+  cilPwd: defineSecret('CIL_PWD'),
   razorpayKeyId: defineSecret('RAZORPAY_KEY_ID'),
   razorpayKeySecret: defineSecret('RAZORPAY_KEY_SECRET'),
   razorpayWebhookSecret: defineSecret('RAZORPAY_WEBHOOK_SECRET'),

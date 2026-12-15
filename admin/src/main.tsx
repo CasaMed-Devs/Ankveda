@@ -21,6 +21,7 @@ const UsersPage = page(() => import('@/pages/users/UsersPage'), 'UsersPage');
 const SubscriptionsPage = page(() => import('@/pages/SubscriptionsPage'), 'SubscriptionsPage');
 const PaymentsPage = page(() => import('@/pages/PaymentsPage'), 'PaymentsPage');
 const PricingPage = page(() => import('@/pages/PricingPage'), 'PricingPage');
+const OtpProvidersPage = page(() => import('@/pages/OtpProvidersPage'), 'OtpProvidersPage');
 const AnalyticsPage = page(() => import('@/pages/AnalyticsPage'), 'AnalyticsPage');
 const ActivityPage = page(() => import('@/pages/ActivityPage'), 'ActivityPage');
 const MetaEventsPage = page(() => import('@/pages/MetaEventsPage'), 'MetaEventsPage');
@@ -89,6 +90,7 @@ const router = createBrowserRouter([
       { path: 'subscriptions', element: lazyEl(SubscriptionsPage) },
       { path: 'payments', element: lazyEl(PaymentsPage) },
       { path: 'pricing', element: lazyEl(PricingPage) },
+      { path: 'otp-providers', element: lazyEl(OtpProvidersPage) },
       { path: 'analytics', element: lazyEl(AnalyticsPage) },
       { path: 'activity', element: lazyEl(ActivityPage) },
       { path: 'meta-events', element: lazyEl(MetaEventsPage) },

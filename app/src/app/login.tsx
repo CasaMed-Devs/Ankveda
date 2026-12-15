@@ -26,9 +26,9 @@ export default function Login() {
     setError(undefined);
     setLoading(true);
     try {
-      const { devCode, delayed } = await api.requestOtp(phone);
+      const { devCode, delayed, provider } = await api.requestOtp(phone);
       if (delayed) toast.info('SMS is taking longer than usual. Enter the code when it arrives, or tap resend.');
-      router.push({ pathname: '/verify', params: { phone, devCode: devCode ?? '' } });
+      router.push({ pathname: '/verify', params: { phone, devCode: devCode ?? '', ...(provider === 'default' ? { auto: '1' } : {}) } });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not send the code. Please try again.');
     } finally {

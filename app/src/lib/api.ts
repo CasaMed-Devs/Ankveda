@@ -73,7 +73,10 @@ const request = async <T>(method: Method, path: string, body?: unknown): Promise
 };
 
 export const api = {
-  requestOtp: (phone: string) => request<{ sent: boolean; delayed?: boolean; devCode?: string }>('POST', '/auth/otp/request', { phone }),
+  // `resend`: the user tapped Resend — the server tries the other SMS provider first.
+  // provider "default" (with devCode) = no SMS could be sent; the verify screen fills the code in itself.
+  requestOtp: (phone: string, resend = false) =>
+    request<{ sent: boolean; delayed?: boolean; devCode?: string; provider?: 'default' }>('POST', '/auth/otp/request', resend ? { phone, resend: true } : { phone }),
   verifyOtp: (phone: string, code: string) =>
     request<{ token: string; user: User }>('POST', '/auth/otp/verify', { phone, code }),
 

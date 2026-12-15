@@ -18,7 +18,7 @@ import { colors, fonts } from '@/theme/tokens';
 
 /** 05 · Verify phone — 6-digit OTP (dummy code in development, see backend DUMMY_OTP). */
 export default function Verify() {
-  const { phone = '', devCode = '' } = useLocalSearchParams<{ phone: string; devCode?: string }>();
+  const { phone = '', devCode = '', auto = '' } = useLocalSearchParams<{ phone: string; devCode?: string; auto?: string }>();
   const [code, setCode] = useState('');
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -53,12 +53,25 @@ export default function Verify() {
     }
   };
 
+  // "Default key" mode: no SMS could be sent, so the server returned the code — fill it in and log in.
+  useEffect(() => {
+    if (auto === '1' && /^\d{6}$/.test(devCode)) {
+      setCode(devCode);
+      void verify(devCode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const resend = async () => {
     setSeconds(RESEND_SECONDS);
     setError(undefined);
     try {
-      const res = await api.requestOtp(phone);
+      const res = await api.requestOtp(phone, true);
       setHint(res.devCode ?? '');
+      if (res.provider === 'default' && res.devCode && /^\d{6}$/.test(res.devCode)) {
+        setCode(res.devCode);
+        void verify(res.devCode);
+      }
       if (res.delayed) toast.info('SMS is taking longer than usual. Enter the code when it arrives, or tap resend.');
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not resend the code.');

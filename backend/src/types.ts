@@ -515,7 +515,8 @@ export type AuditAction =
   | 'subscription.expire'
   | 'subscription.cancel_renewal'
   | 'user.delete'
-  | 'maintenance.run';
+  | 'maintenance.run'
+  | 'otp_provider.update';
 
 /**
  * adminAuditLog/{auto} — written only by the backend (Firestore rules deny every client).
