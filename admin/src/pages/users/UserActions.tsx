@@ -11,7 +11,7 @@ import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { addDays, date, istKey, phone, rupees } from '@/lib/format';
 import { useDeleteUser, useExpire, useGrant, usePlans, usePricing, useUserDetail } from '@/lib/queries';
-import { PAID_REPORT_TYPES, type PaidReportType } from '@/lib/reports';
+import { PAID_REPORT_TYPES, reportTypeLabel, type PaidReportType } from '@/lib/reports';
 import type { AccessBucket, Source, SubscriptionStatus } from '@/lib/types';
 
 export type ActionUser = { id: string; name: string | null; phone: string; access: AccessBucket };
@@ -199,8 +199,8 @@ export const GrantModal = ({ user, open, onClose }: { user: ActionUser; open: bo
 };
 
 /**
- * "Unlock paid reports" in the grant form. Chat, daily guidance and Name reports always come with a grant;
- * the six paid report types normally cost a one-time price each. Unlocked types open for the length of the
+ * "Unlock paid reports" in the grant form. Chat, daily guidance and the user's included (picked) report type
+ * always come with a grant; every other type, Name numerology included, normally costs a one-time price each. Unlocked types open for the length of the
  * grant: the user's existing locked reports of that type straight away, and new ones without paying.
  */
 const ReportUnlocks = ({
@@ -227,6 +227,7 @@ const ReportUnlocks = ({
       selected.includes(type) ? selected.filter((t) => t !== type) : PAID_REPORT_TYPES.map((r) => r.type).filter((t) => t === type || selected.includes(t)),
     );
   const lockedTotal = PAID_REPORT_TYPES.reduce((n, r) => n + (byType[r.type]?.locked ?? 0), 0);
+  const included = detail.data?.user.includedReport?.type ?? null;
 
   return (
     <div className={cn('overflow-hidden rounded-xl border transition-colors', enabled ? 'border-violet-200 dark:border-violet-500/30' : 'border-line')}>
@@ -246,8 +247,9 @@ const ReportUnlocks = ({
             label="Unlock paid reports"
             description={
               <>
-                Chat, daily guidance and Name reports are always included. Also unlock reports that normally cost {price ?? 'a one-time price'} each, for
-                as long as this grant lasts.
+                Chat and daily guidance are always included
+                {included ? <>, plus unlimited {reportTypeLabel(included)} reports (the type this user picked)</> : ''}. Also unlock other reports,
+                including Name numerology, that normally cost {price ?? 'a one-time price'} each, for as long as this grant lasts.
                 {lockedTotal > 0 && (
                   <span className="mt-1 block font-medium text-ink-2">
                     This user has {lockedTotal} locked report{lockedTotal === 1 ? '' : 's'}.
@@ -279,7 +281,9 @@ const ReportUnlocks = ({
               const stats = byType[type];
               const caption = detail.isLoading
                 ? 'Checking reports…'
-                : stats?.locked
+                : type === included
+                  ? 'Already included in the plan'
+                  : stats?.locked
                   ? `${stats.locked} locked report${stats.locked === 1 ? '' : 's'} will open`
                   : stats?.total
                     ? 'All bought already'

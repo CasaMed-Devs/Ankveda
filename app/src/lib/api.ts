@@ -33,6 +33,15 @@ export class ApiError extends Error {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
+/** The phone's IANA time zone (e.g. "Asia/Kolkata"), so astrologers know the user's local date and time. */
+const deviceTimeZone = (): string | undefined => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const request = async <T>(method: Method, path: string, body?: unknown): Promise<T> => {
   if (!API_URL) throw new ApiError('Backend URL is not set. Check EXPO_PUBLIC_API_TARGET in app/.env.local.', 0, 'config');
 
@@ -129,5 +138,5 @@ export const api = {
   saveChatContext: (astrologerId: string, values: Record<string, string>) =>
     request<{ missing: string[] }>('PUT', `/chat/${encodeURIComponent(astrologerId)}/context`, { values }),
   sendChat: (astrologerId: string, text: string) =>
-    request<{ messages: ChatMessage[] }>('POST', `/chat/${encodeURIComponent(astrologerId)}`, { text }),
+    request<{ messages: ChatMessage[] }>('POST', `/chat/${encodeURIComponent(astrologerId)}`, { text, timeZone: deviceTimeZone() }),
 };

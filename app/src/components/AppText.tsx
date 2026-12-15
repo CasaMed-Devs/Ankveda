@@ -25,6 +25,12 @@ type AppTextProps = TextProps & {
 const serifLine = (size: number) => ({ fontSize: size, lineHeight: Math.round(size * 1.08) });
 const sansLine = (size: number) => ({ fontSize: size, lineHeight: Math.round(size * 1.45) });
 
+/**
+ * Cormorant Garamond draws old-style figures by default: its "1" is a short serifed bar that reads as "I"
+ * (birth number 1 looked like "I"). Lining figures are full-height modern digits; DM Sans already uses them.
+ */
+const base: TextStyle = { fontVariant: ['lining-nums'] };
+
 const variants = StyleSheet.create({
   brand: { fontFamily: fonts.serifSemiBold, color: colors.cream, ...serifLine(28) },
   display: { fontFamily: fonts.serifMedium, color: colors.cream, ...serifLine(42) },
@@ -65,7 +71,7 @@ export const AppText = ({ variant = 'body', color, align, style, ...rest }: AppT
     <Text
       {...scale}
       {...rest}
-      style={[variants[variant], color ? { color } : null, align ? { textAlign: align } : null, style]}
+      style={[base, variants[variant], color ? { color } : null, align ? { textAlign: align } : null, style]}
     />
   );
 };

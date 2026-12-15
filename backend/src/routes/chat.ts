@@ -12,6 +12,7 @@ import {
   missingInputs,
   toChatMessage,
   toSummary,
+  withNow,
 } from '../services/astrologerChat';
 import { isPremiumUser } from '../services/entitlement';
 import { personaApi, sessionIdFor } from '../services/personaApi';
@@ -120,12 +121,15 @@ chatRouter.post(
   handle(async (req, res) => {
     const uid = uidOf(req);
     const astrologerId = String(req.params.astrologerId);
-    const { text } = parseBody(z.object({ text: z.string().trim().min(1, 'Type a question.').max(1000) }), req.body);
+    const { text, timeZone } = parseBody(
+      z.object({ text: z.string().trim().min(1, 'Type a question.').max(1000), timeZone: z.string().max(64).optional() }),
+      req.body,
+    );
     const user = requireProfile(await loadUser(uid));
     if (!isPremiumUser(user)) throw new HttpError(402, 'Chat is part of Ankveda Premium.', 'premium_required');
 
     const astrologer = await findAstrologer(astrologerId);
-    const context = chatContextFor(user, astrologerId);
+    const context = chatContextFor(user, astrologerId, timeZone);
     if (missingInputs(astrologer, context).length) {
       throw new HttpError(400, 'Please add your birth details first.', 'missing_context');
     }
@@ -134,7 +138,8 @@ chatRouter.post(
       sessionId: sessionIdFor(uid, astrologerId),
       profileId: astrologerId,
       userId: uid,
-      message: text,
+      // The model has no clock: the current date/time goes in front of every message (stripped before display).
+      message: withNow(text, timeZone),
       context,
     });
     res.json({

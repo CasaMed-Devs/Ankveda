@@ -12,6 +12,7 @@ import { verifyOrderSignature } from '../services/razorpay';
 import { publicUser } from '../services/entitlement';
 import { hasPurchase, REPORT_TYPE_LABELS, reportAccess } from '../services/reportAccess';
 import { createReportCheckout, pollReportOrder, type ReportCheckoutState } from '../services/reportOrders';
+import { oneReportPerKey } from '../services/reportIdentity';
 import { getReportPricing } from '../services/reportPricing';
 import { REPORT_TYPES, type ReportDoc, type ReportInput, type ReportType, type UserDoc } from '../types';
 import { loadUser, requireProfile } from './me';
@@ -120,9 +121,11 @@ reportsRouter.post(
       if (error instanceof ProfileIncompleteError) throw new HttpError(409, 'Please add your name and date of birth first.', 'profile_incomplete');
       throw error;
     }
-    const { report, user } = created;
-    if (report.status === 'processing') startReport(uid, report.id);
-    res.status(201).json({ report: toPublic(report.id, report, user, await currentPrice()), user: publicUser(uid, user) });
+    const { report, user, reused } = created;
+    // Only a report waiting to start is started — a reused one that is generating or finished is left alone
+    // (claim() makes a second start of the same report a no-op anyway).
+    if (report.status === 'processing' && report.stage === 'received') startReport(uid, report.id);
+    res.status(reused ? 200 : 201).json({ report: toPublic(report.id, report, user, await currentPrice()), user: publicUser(uid, user) });
   }),
 );
 
@@ -130,8 +133,11 @@ reportsRouter.get(
   '/reports',
   handle(async (req, res) => {
     const uid = uidOf(req);
-    const [reports, user, price] = await Promise.all([reportsRepo.list(uid, 50), loadUser(uid), currentPrice()]);
-    res.json({ reports: reports.map((r) => toPublic(r.id, r, user, price)) });
+    const [reports, user, price] = await Promise.all([reportsRepo.list(uid, 100), loadUser(uid), currentPrice()]);
+    // One report per set of identical details: copies made before reports were reused are hidden from the
+    // list (kept in the database, still open by id) — the finished / bought / saved copy is the one shown.
+    const shown = oneReportPerKey(reports).slice(0, 50);
+    res.json({ reports: shown.map((r) => toPublic(r.id, r, user, price)) });
   }),
 );
 

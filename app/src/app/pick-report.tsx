@@ -24,7 +24,7 @@ export default function PickReport() {
       <Heading
         eyebrow="Your first reading"
         title={'Which reading\ncalls to you?'}
-        subtitle="Pick one. It becomes the report included in your plan — as many as you like."
+        subtitle="Pick one. It becomes the report included in your plan"
       />
       <ReportTypeList
         onSelect={(type) => router.push({ pathname: '/report/new/[type]', params: { type, pick: '1' } })}

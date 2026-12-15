@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "392556504632",
+    "project_id": "ankveda-e6471",
+    "storage_bucket": "ankveda-e6471.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:392556504632:android:33f18b70178437a41a28cd",
+        "android_client_info": {
+          "package_name": "com.ankveda.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDm4Hb_U6iTTccU3jcSU1jemjF4KCdtIdM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:392556504632:android:62a5e46c94e65b441a28cd",
+        "android_client_info": {
+          "package_name": "com.houseoftech.ankveda.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDm4Hb_U6iTTccU3jcSU1jemjF4KCdtIdM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

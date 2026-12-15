@@ -2,6 +2,7 @@
   "expo": {
     "name": "Ankveda",
     "slug": "ankveda",
+    "owner": "devcasamed",
     "scheme": "ankveda",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -10,16 +11,35 @@
     "backgroundColor": "#300810",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.ankveda.app"
+      "bundleIdentifier": "com.houseoftech.ankveda.app",
+      "infoPlist": {
+        "SKAdNetworkItems": [
+          {
+            "SKAdNetworkIdentifier": "v9wttpbfk9.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "n38lu8286q.skadnetwork"
+          }
+        ]
+      }
     },
     "android": {
-      "package": "com.ankveda.app",
+      "package": "com.houseoftech.ankveda.app",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#300810",
         "foregroundImage": "./assets/images/brand-mark.png"
       },
       "softwareKeyboardLayoutMode": "resize",
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
+      "permissions": [
+        "android.permission.INTERNET"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -50,10 +70,28 @@
           "autoLogAppEventsEnabled": true,
           "isAutoInitEnabled": true
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "-keepattributes *Annotation*\n-dontwarn com.razorpay.**\n-keep class com.razorpay.** { *; }\n-optimizations !method/inlining/\n-keepclasseswithmembers class * {\n  public void onPayment*(...);\n}"
+          }
+        }
       ]
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "62f8b633-e4df-4e3b-8c46-09a49fa9deb1"
+      }
     }
   }
 }

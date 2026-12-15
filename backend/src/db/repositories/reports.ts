@@ -1,5 +1,6 @@
 import { SCHEMA_VERSION, type IncludedReport, type ReportDoc, type ReportInput, type ReportType, type UserDoc } from '../../types';
 import { canGenerate, includedTypeOf, pickDecision } from '../../services/reportAccess';
+import { neverGenerated, pickExisting, reuseTransition, STALE_PROCESSING_MS } from '../../services/reportIdentity';
 import { db, refs } from '../firestore';
 import { isProfileComplete, ProfileIncompleteError } from './users';
 
@@ -11,8 +12,7 @@ export class PickFinalError extends Error {
 }
 
 const LOCK_MS = 5 * 60_000;
-/** A report "processing" for longer than this is treated as failed (the runner died). */
-export const STALE_PROCESSING_MS = 6 * 60_000;
+export { STALE_PROCESSING_MS };
 
 export const isStale = (report: ReportDoc, now = Date.now()) =>
   report.status === 'processing' && now - report.updatedAt > STALE_PROCESSING_MS;
@@ -25,17 +25,27 @@ export const reportsRepo = {
    * so two devices (or a double tap) can never pick two different types. The first pick is final: picking a
    * different type later throws PickFinalError. Whether the report starts generating is decided with the
    * pick applied (a subscriber picking now can read it straight away).
+   *
+   * One report per type: if the user already has a report of this type, that report is returned instead
+   * (`reused`) and no new one is created (services/reportIdentity). A generated report is returned as it is
+   * (never generated again); one not generated yet takes the details just entered, and starts generating if
+   * the user can read it now.
    */
   createWithPick: (
     userId: string,
     args: { type: ReportType; input: ReportInput; pick: boolean },
-  ): Promise<{ report: ReportWithId; user: UserDoc }> =>
+  ): Promise<{ report: ReportWithId; user: UserDoc; reused: boolean }> =>
     db.runTransaction(async (tx) => {
       const userRef = refs.user(userId);
       const user = (await tx.get(userRef)).data();
       if (!user || !isProfileComplete(user)) throw new ProfileIncompleteError();
       const now = Date.now();
-      const ref = refs.reports(userId).doc();
+
+      // One report per type: the user already has a report of this type → reuse it, never create another.
+      // (Accounts with several of one type from before this rule: the finished / bought / saved one is used.)
+      const sameType = await tx.get(refs.reports(userId).where('type', '==', args.type));
+      const existing = pickExisting(sameType.docs.map((d) => ({ id: d.id, report: d.data() })), now);
+      const ref = existing ? refs.reports(userId).doc(existing.id) : refs.reports(userId).doc();
 
       let nextUser: UserDoc = user;
       if (args.pick) {
@@ -47,6 +57,28 @@ export const reportsRepo = {
           nextUser = { ...user, includedReport, updatedAt: now };
           tx.set(userRef, { includedReport, updatedAt: now }, { merge: true });
         }
+      }
+
+      // Always write the user doc: two concurrent requests for the same report (double tap, two devices) then
+      // conflict and run one after the other, so the second finds the report the first created.
+      if (nextUser === user) tx.set(userRef, { updatedAt: now }, { merge: true });
+
+      if (existing) {
+        const report = existing.report;
+        const transition = reuseTransition(report, canGenerate(nextUser, report), now);
+        // Not generated yet: it is made with the details just entered. A generated report never changes.
+        const takeNewDetails = neverGenerated(report, now);
+        if (transition === 'keep' && !takeNewDetails) return { report: { id: ref.id, ...report }, user: nextUser, reused: true };
+        const next: ReportDoc = {
+          ...report,
+          ...(takeNewDetails ? { input: args.input, profileSnapshot: { fullName: user.profile.fullName, dob: user.profile.dob } } : {}),
+          ...(transition === 'keep'
+            ? {}
+            : { status: transition === 'start' ? ('processing' as const) : ('locked' as const), stage: 'received' as const, error: null, lockedUntil: null }),
+          updatedAt: now,
+        };
+        tx.set(ref, next);
+        return { report: { id: ref.id, ...next }, user: nextUser, reused: true };
       }
 
       const doc: ReportDoc = {
@@ -68,7 +100,7 @@ export const reportsRepo = {
         updatedAt: now,
       };
       tx.create(ref, doc);
-      return { report: { id: ref.id, ...doc }, user: nextUser };
+      return { report: { id: ref.id, ...doc }, user: nextUser, reused: false };
     }),
 
   /**
