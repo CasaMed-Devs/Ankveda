@@ -11,11 +11,13 @@ import { personaApi, type PersonaConversation, type PersonaMessage } from './per
  */
 
 const LIST_TTL_MS = 10 * 60_000;
+/** Persona API serves every category from one endpoint with no server-side filter. */
+const APP_CATEGORY = 'astro';
 let cache: { at: number; list: Astrologer[] } | null = null;
 
 export const listAstrologers = async (): Promise<Astrologer[]> => {
   if (cache && Date.now() - cache.at < LIST_TTL_MS) return cache.list;
-  const profiles = await personaApi.listProfiles();
+  const profiles = (await personaApi.listProfiles()).filter((p) => p.category === APP_CATEGORY);
   const list = profiles.map<Astrologer>((p) => ({
     id: p.id,
     name: p.name,
